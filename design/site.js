@@ -2,13 +2,15 @@ import { ShapeUtils, Vector2 } from '../vendor/three.js';
 import { networkFinish, routeDefaults, routeUseFor, sites, tiers, towerPrograms, networkPort } from '../connections.js';
 import { surveyFor, surveyedGrade } from '../parcel-layout.js';
 import { siteCells } from './cells.js';
-import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, solid } from './geometry.js';
+import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, smooth, solid } from './geometry.js';
 import { branchAt, gradeProfile, inside, publicGradeLimit, routeMetrics, solveApproach, solveThrough, sweptCrossings } from './routes.js';
-import { renderRouteProgramme } from './route-programme.js';
+import { arrivalForm, renderRouteProgramme } from './route-programme.js';
 import { renderEncounterLinks } from './public-realm.js';
 import { buildJunctionDeck, districtSurface } from './deck-junctions.js';
-import { segmentedGuards } from './guard-bands.js';
+import { landingRailJoins, segmentedGuards } from './guard-bands.js';
 import { fitRouteBearings } from './supports.js';
+import { terraceUnderside } from './terrace-clearance.js';
+import { printApplies } from './envelope.js';
 
 export function inCell(x, z, ring, margin = 0) {
   let inRing = false;
@@ -195,7 +197,36 @@ function gradeRoute(route, clearance, width, site) {
 function adjustedWidth(route, t) {
   const atPort = mix(route.nominal, route.width, Math.min(1, t * 7));
   const v = route.through ? mix(atPort, route.nominal, Math.max(0, t * 7 - 6)) : atPort;
-  return Math.min(route.width * 1.15, v);
+  const base = Math.min(route.width * 1.15, v);
+  if (!route.landingShape) return base;
+  const { length, spread } = route.landingShape;
+  const q = route.points[Math.round(t * (route.points.length - 1))];
+  const blend = smooth(clamp(1 - horizontalDistance(q, route.entry.point) / length, 0, 1));
+  const collar = route.entry.deck ? 1 : smooth(clamp(horizontalDistance(q, route.entry.point) / 1.15, 0, 1));
+  return base + spread * blend * collar;
+}
+
+function fitTowerArrival(link, route, ctx) {
+  const { entry, points, width } = link;
+  if (!entry || points.length < 3 || !(entry.deck || ['east', 'west'].includes(entry.owner))) return;
+  const type = arrivalForm(entry, route.settings, route.use);
+  const length = clamp(width * .82 + 1.4, 3.05, 7.2);
+  const plate = entry.deck;
+  if (!plate) entry.podium = ctx.terraceClearance.platform(entry.point.y);
+  const clay = ['east', 'west'].includes(entry.owner) && printApplies(ctx.params, true) ? 'printBead' : 'path';
+  const thickness = plate ? entry.point.y - terraceUnderside(plate.outer, ctx)[entry.index].y : .35 + ctx.shell.gauge * .52;
+  const growth = { shell: .92, arch: .72, lobby: .52, colonnade: .60, terrace: 1, plain: .25 }[type];
+  for (const scale of [1, .55, 0]) {
+    const spread = Math.min(1.7, width * .31) * growth * scale;
+    const fitting = { ...link, nominal: link === route ? route.nominal : width, through: false, landingShape: { length, spread, thickness, finish: clay } };
+    const widthAt = (t) => adjustedWidth(fitting, t);
+    if (scale && (ctx.terraceClearance.evaluate(points, widthAt, entry).avoid.length
+      || sweptCrossings(points, widthAt, ctx.obstacles, entry.owner).length)) continue;
+    link.landingShape = fitting.landingShape;
+    if (plate) entry.railJoins = landingRailJoins(entry, widthAt(1), lateral(points, points.length - 1));
+    if (link === route) route.entrance = type;
+    return;
+  }
 }
 
 export function layoutNetwork(type, iteration, ctx, plan) {
@@ -238,6 +269,8 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       followGrade: tier === 'low' && (type === 'tower' || type === 'casino')
         && choice === 'original' && settings.mode !== 'bridge',
       clearance: detail ? detail.headroom / 10 : 2.6, gradeBias: settings.gradeBias ?? 0,
+      terraceClearance: ctx.terraceClearance,
+      routeWidth: (width, through, t) => adjustedWidth({ nominal: source.width, width, through }, t),
     };
     // Approach rotation is a preference between real facade sockets, never a
     // post-fit bend or a movement of the network anchor.
@@ -258,6 +291,19 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       else if (target && (tier !== 'low' || type !== 'arena' || settings.landing !== 'auto')) {
         branch = branchAt(main, target, plan.obstacles, { ...options, width: Math.min(3.2, options.width) });
         if (branch && sweptCrossings(branch.points, () => branch.width, plan.obstacles, branch.entry.owner).length) branch = null;
+        if (!branch && type === 'tower' && tier === 'low') {
+          const narrow = { ...options, compact: true, width: Math.min(2.15, options.width) };
+          const facing = main[Math.floor(main.length / 2)];
+          const east = plan.otherLobby({ owner: 'west' }, facing);
+          const both = { candidates: [...(target.candidates ?? [target]), ...east.candidates] };
+          branch = branchAt(main, both, plan.obstacles, narrow, true);
+          for (const port of [start, outlet]) {
+            if (branch) break;
+            const door = solveApproach(port, both, plan.obstacles, narrow);
+            if (door && !sweptCrossings(door.points, () => door.width, plan.obstacles, door.entry.owner).length) branch = { ...door, networkPort: port };
+          }
+          if (!branch && plan.sharedLobby) branch = branchAt(main, plan.sharedLobby, plan.obstacles, narrow, true);
+        }
         if (!branch) failure = 'The public through-way fits. The branch needs a longer run or a different landing with the 1:12 grade limit.';
       }
     }
@@ -281,7 +327,7 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       tunnel = gradeRoute(path, options.clearance, options.width, ctx);
       if (tunnel) {
         points = tunnel.points;
-        if (branch && !points.some((q) => q.distanceTo(branch.points[0]) < .025)) {
+        if (branch && !branch.networkPort && !points.some((q) => q.distanceTo(branch.points[0]) < .025)) {
           branch = null;
           failure = 'The covered route meets both network ports. The surface programme branch needs a separate vertical connection.';
         }
@@ -317,10 +363,22 @@ export function layoutNetwork(type, iteration, ctx, plan) {
     routes.push({ tier, source, settings, use: routeUseFor(type, tier, settings), start, outlet: main ? outlet : null, points, width: approach?.width ?? options.width,
       through: Boolean(main), entry, branch, secondLobby, failure, tunnel, choice, nominal: source.width, ...routeMetrics({ points }) });
   }
+  if (ctx.terraceClearance) {
+    for (const route of routes) {
+      const parts = route.through ? [route, route.branch, route.secondLobby] : [route, route.secondLobby];
+      for (const link of parts.filter((item) => item && !item.through)) fitTowerArrival(link, route, ctx);
+      const checked = parts.filter((link) => link?.points.length && !link.tunnel).map((link) => {
+        const actual = link === route ? route : { ...link, nominal: link.width, through: false };
+        return ctx.terraceClearance.evaluate(link.points, (t) => adjustedWidth(actual, t), actual.through ? undefined : link.entry);
+      });
+      const minimum = Math.min(...checked.map(({ minimum }) => minimum));
+      route.terraceHeadroom = Number.isFinite(minimum) ? minimum : null;
+    }
+  }
   return routes;
 }
 
-function routeCanopy(parent, route) {
+function routeCanopy(parent, route, ctx) {
   const { points, settings } = route;
   const first = Math.max(2, Math.floor(points.length * .20));
   const last = points.length - 2;
@@ -340,7 +398,13 @@ function routeCanopy(parent, route) {
         * (1 - s * s) * (1 - settings.sag * .006 * Math.sin(t * Math.PI));
       return q.clone().addScaledVector(across, s * width * .56).setY(q.y + gutter + camber);
     });
-    if (i === first || i === last || (i - first) % 7 === 0) {
+    if ((route.landingShape && horizontalDistance(q, route.entry.point) < route.landingShape.length + .65)
+      || (ctx.terraceClearance && !ctx.terraceClearance.structureClears(row, q.y, Math.max(...row.map((v) => v.y))))) {
+      if (rows.length > 1) skin(frame, rows, 'sail', 'Tensioned path membrane');
+      rows.length = 0;
+      continue;
+    }
+    if (rows.length % 7 === 0 || i === last) {
       for (const edge of [row[0], row.at(-1)]) {
         beam(frame, edge.clone().setY(q.y - .23), edge, .17, 'shade', 'Fabric canopy mast', 6);
       }
@@ -377,10 +441,15 @@ function promenadeRails(parent, route, routes, ctx) {
   const { points } = route;
   const others = routes.flatMap((r) => (r === route ? [r.branch, r.secondLobby] : [r, r.branch, r.secondLobby]).filter(Boolean));
   for (const sign of [-1, 1]) {
+    const join = route.entry?.railJoins?.find((end) => end.sign === sign);
     const sections = points.map((q, i) => {
       const width = adjustedWidth(route, i / (points.length - 1));
       const side = lateral(points, i).multiplyScalar(sign);
-      return q.clone().addScaledVector(side, Math.max(.5, width / 2 - .14));
+      const edge = q.clone().addScaledVector(side, Math.max(.5, width / 2 - .14));
+      if (!join) return edge;
+      const distance = horizontalDistance(q, route.entry.point);
+      const mix = smooth(clamp(1 - distance / 1.65, 0, 1));
+      return edge.lerp(join.point.clone().add(q.clone().sub(route.entry.point)), mix);
     });
     const safe = sections.map((q, i) => {
       const cap = sections[Math.min(i + 1, sections.length - 1)];
@@ -388,10 +457,14 @@ function promenadeRails(parent, route, routes, ctx) {
         const lane = ctx.districtSurface(p, 1.45);
         return lane && lane.y > p.y - .50;
       });
-      return i > 3 && i < points.length - 4 && q.y - ctx.groundAt(q.x, q.z) > .80 && !crosses
+      return i > 3 && (join || i < points.length - 4) && q.y - ctx.groundAt(q.x, q.z) > .80 && !crosses
         && !ctx.obstacles.some(({ polygon, from, to }) => q.y + 1.12 > from && q.y < to && inside(q, polygon, -.16))
         && !others.some((path) => path.points.some((p) => Math.abs(p.y - q.y) < .35 && horizontalDistance(p, q) < path.width * .55 + .45));
     });
+    if (join) {
+      safe[safe.length - 1] = true;
+      if (horizontalDistance(sections.at(-2), join.point) < 1.8) safe[safe.length - 2] = true;
+    }
     segmentedGuards(parent, sections, safe, ctx.params);
   }
 }
@@ -404,9 +477,12 @@ export function renderNetwork(parent, routes, ctx) {
     const host = group(root, `${tiers[route.tier].label} · ${route.source.label}`);
     const depth = ctx.detail ? ctx.detail.depth / 100 : .31;
     const finish = networkFinish(ctx.palette, route.tier);
+    if (route.landingShape && route.entry.solidBay === false) route.landingShape.finish = 'path';
     buildJunctionDeck(host, route, (t) => adjustedWidth(route, t), depth, finish, ctx);
     for (const link of [route.branch, route.secondLobby].filter(Boolean)) {
-      const width = (t) => link.width * mix(1.23, 1, Math.min(1, t * 5));
+      if (link.landingShape && link.entry.solidBay === false) link.landingShape.finish = 'path';
+      const profile = { ...link, nominal: link.width, through: false };
+      const width = (t) => adjustedWidth(profile, t) + link.width * .23 * (1 - Math.min(1, t * 5));
       // A shallow crown at the common paving seam keeps the two display skins
       // from occupying the same plane where the branch meets the main walk.
       const blend = link.networkPort ? link.points
@@ -415,7 +491,7 @@ export function renderNetwork(parent, routes, ctx) {
       const paving = { ...link, source: route.source, start: blend[0], points: blend };
       buildJunctionDeck(branch, paving, width, depth, finish, ctx);
       link.walkSurface = paving.walkSurface;
-      if (link === route.secondLobby) {
+      if (link === route.secondLobby || link.landingShape) {
         const approach = { ...route, ...link, outlet: null, tunnel: null, through: false, points: blend, nominal: link.width };
         promenadeRails(branch, approach, routes.filter((item) => item !== route), ctx);
         fitRouteBearings(branch, approach, ctx, depth);
@@ -424,9 +500,9 @@ export function renderNetwork(parent, routes, ctx) {
     renderRouteProgramme(host, route, routes, ctx, (t) => adjustedWidth(route, t), finish);
     if (!route.tunnel) promenadeRails(host, route, routes, ctx);
     if (route.tunnel) lining(host, route, ctx.detail);
-    else if (route.settings.mode === 'fabric') routeCanopy(host, route);
+    else if (route.settings.mode === 'fabric') routeCanopy(host, route, ctx);
     if (!route.tunnel) fitRouteBearings(host, route, ctx, depth);
-    if (ctx.iteration.research?.patina > 0 && route.entry) {
+    if (ctx.iteration.research?.patina > 0 && route.entry && !route.landingShape && !route.branch?.landingShape) {
       const q = route.entry.point;
       const seg = [q.clone().addScaledVector(route.entry.normal, -.20).setY(q.y + .012),
         q.clone().addScaledVector(route.entry.normal, .25 + ctx.iteration.research.patina / 130).setY(q.y + .012)];

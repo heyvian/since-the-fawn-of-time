@@ -32,6 +32,15 @@ function surface(a, b, c) {
   };
 }
 
+export function sectionHeight(a, b, c, d) {
+  const first = surface(a, b, c), second = surface(a, c, d);
+  const start = a.clone().lerp(b, .5), end = d.clone().lerp(c, .5);
+  const dx = end.x - start.x, dz = end.z - start.z;
+  const squared = Math.max(1e-8, dx * dx + dz * dz);
+  return (x, z) => first?.(x, z, true) ?? second?.(x, z, true)
+    ?? mix(start.y, end.y, clamp(((x - start.x) * dx + (z - start.z) * dz) / squared, 0, 1));
+}
+
 function surveyedFaces(survey) {
   if (!survey) return [];
   if (surveyCache.has(survey)) return surveyCache.get(survey);
@@ -120,7 +129,7 @@ function sheetDepth(u, depth, shell) {
   return depth * .63 + shell.gauge * .38 + depth * .42 * shell.rise * shellArch(shell, 2 * u - 1);
 }
 
-function stitchCap(cap, vertices, levels) {
+function stitchCap(cap, vertices, levels, finishes) {
   const edges = new Map();
   const edgeKey = (a, b) => Math.min(a, b) + ',' + Math.max(a, b);
   for (let i = 0; i < cap.length; i += 3) {
@@ -149,19 +158,23 @@ function stitchCap(cap, vertices, levels) {
     if (onEdge.length) paired.set(edgeKey(a, b), { from: a, nodes: onEdge.sort(([a], [b]) => a - b).map(([, index]) => index) });
   }
   const result = [];
+  const material = [];
   for (let i = 0; i < cap.length; i += 3) {
     const [a, b, c] = cap.slice(i, i + 3);
     const rim = [[a, b], [b, c], [c, a]].flatMap(([u, v]) => {
       const edge = paired.get(edgeKey(u, v));
       return edge ? [u, ...(u === edge.from ? edge.nodes : [...edge.nodes].reverse())] : [u];
     });
-    if (rim.length === 3) { result.push(a, b, c); continue; }
+    if (rim.length === 3) { result.push(a, b, c); material.push(finishes[i / 3]); continue; }
     const mid = levels.length;
     for (const k of [0, 1, 2]) vertices.push((vertices[3 * a + k] + vertices[3 * b + k] + vertices[3 * c + k]) / 3);
     levels.push((levels[a] + levels[b] + levels[c]) / 3);
-    for (let j = 0; j < rim.length; j += 1) result.push(rim[j], rim[(j + 1) % rim.length], mid);
+    for (let j = 0; j < rim.length; j += 1) {
+      result.push(rim[j], rim[(j + 1) % rim.length], mid);
+      material.push(finishes[i / 3]);
+    }
   }
-  return result;
+  return { faces: result, material };
 }
 
 function separatePointContacts(cap, vertices, levels) {
@@ -208,9 +221,10 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
   const entry = route.through ? undefined : route.entry;
   let points = route.points;
   let platform;
-  if (entry?.deck) {
-    const deck = entry.deck;
-    const intrusion = Math.min(1.4, route.width * .24 + .37);
+  const terrace = entry?.deck ?? entry?.podium;
+  if (terrace) {
+    const deck = terrace;
+    const intrusion = entry.deck ? Math.min(1.4, route.width * .24 + .37) : .27;
     points = [...route.points, entry.point.clone().addScaledVector(entry.normal, -intrusion)];
     if (deck.cut?.length) {
       const first = deck.cut.at(-1) + 1;
@@ -221,12 +235,14 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
     points = [...route.points, entry.point.clone().addScaledVector(entry.normal, -.27)];
   }
   const last = points.length - 1;
+  const apron = route.landingShape;
+  const blends = points.map((q) => apron ? smooth(clamp(1 - horizontalDistance(q, entry.point) / apron.length, 0, 1)) : 0);
   const ports = [route.start, route.outlet].filter(Boolean);
   const onSurvey = ctx.districtSurface;
   const sections = points.map((q, i) => {
     const normal = i === last && entry ? entry.tangent.clone().multiplyScalar(Math.sign(entry.tangent.dot(lateral(points, i))) || 1)
       : lateral(points, i);
-    const w = widthAt(i / last);
+    const w = widthAt(Math.min(1, i / Math.max(1, route.points.length - 1)));
     const distance = Math.min(...ports.map((port) => horizontalDistance(q, port)));
     const rollIn = route.source.registered && distance < 4.8 && onSurvey(q)
       ? mix(.23, 1, smooth(distance / 4.8)) : 1;
@@ -237,8 +253,10 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
   const vertices = [];
   const levels = [];
   const cap = [];
+  const capFinishes = [];
   const byPosition = new Map();
   const fragments = [];
+  const nearbyPaving = [];
   const seams = ports.map(() => []);
   function vertex([x, z], q, thickness) {
     const key = Math.round(x * 1e5) + ',' + Math.round(z * 1e5);
@@ -255,74 +273,101 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
     const axis = points[i + 1].clone().sub(points[i]).setY(0);
     const squared = axis.lengthSq();
     if (squared < 1e-8) continue;
-    const height = surface(a, b, c) ?? surface(a, b, d);
-    if (!height) continue;
-    const outline = [a, b, c, d].map(plan);
-    const range = extent(outline);
-    const matching = [];
+    const height = sectionHeight(a, b, c, d);
+    const bounds = [a, b, c, d].map(plan);
+    const range = extent(bounds);
+    const surveyed = [];
     for (const face of faces) {
       if (!intersects(face.bounds, range)) continue;
       const delta = ([x, z]) => face.height(x, z) - height(x, z);
       if (face.ring.every((q) => delta(q) > nearby) || face.ring.every((q) => delta(q) < -nearby)) continue;
       const atGrade = trimAtGrade(trimAtGrade(face.ring, delta, nearby), (q) => -delta(q), nearby);
-      if (atGrade.length >= 3) matching.push(atGrade);
+      if (atGrade.length >= 3) surveyed.push(atGrade);
     }
-    const landing = platform && horizontalDistance(points[i], entry.point) < Math.max(8, route.width * 1.2) ? platform : undefined;
-    const rings = matching.length || landing ? deckDifference(outline, matching, landing) : [[outline]];
-    for (const polygon of rings) {
-      const paths = polygon.map((ring) => {
-        const closed = ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1];
-        return closed ? ring.slice(0, -1) : ring;
-      });
-      if (paths[0].length < 3) continue;
-      fragments.push(paths);
-      const shape = paths.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
-      const triangles = ShapeUtils.triangulateShape(shape[0], shape.slice(1));
-      const indices = paths.flat().map(([x, z]) => {
-        const p = point(x, height(x, z), z);
-        const t = clamp(p.clone().sub(points[i]).setY(0).dot(axis) / squared, 0, 1);
-        const left = a.clone().lerp(d, t);
-        const right = b.clone().lerp(c, t).sub(left).setY(0);
-        const u = clamp(p.clone().sub(left).setY(0).dot(right) / Math.max(1e-5, right.lengthSq()), 0, 1);
-        const match = matching.length && onSurvey(p, nearby + .0001);
-        // The new boundary shares the height of the actual walk at the seam.
-        if (match) {
-          p.y = match.y;
-          for (const [at, port] of ports.entries()) {
-            if (horizontalDistance(p, port) <= 20) seams[at].push(p);
+    const previous = nearbyPaving.filter((face) => intersects(face.bounds, range) &&
+      Math.max(a.y, b.y, c.y, d.y) >= face.low - .10 && Math.min(a.y, b.y, c.y, d.y) <= face.high + .10);
+    const shared = previous.flatMap((face) => {
+      const delta = ([x, z]) => face.height(x, z) - height(x, z);
+      const atGrade = trimAtGrade(trimAtGrade(face.ring, delta, .085), (q) => -delta(q), .085);
+      return atGrade.length >= 3 ? [atGrade] : [];
+    });
+    const matching = [...surveyed, ...shared];
+    const landing = platform && Math.abs(a.y - entry.point.y) < .013 && Math.abs(c.y - entry.point.y) < .013 ? platform : undefined;
+    const borderA = blends[i] * .19, borderB = blends[i + 1] * .19;
+    const stripes = borderA || borderB ? [
+      [[a, a.clone().lerp(b, borderA), d.clone().lerp(c, borderB), d], 1],
+      [[a.clone().lerp(b, borderA), b.clone().lerp(a, borderA), c.clone().lerp(d, borderB), d.clone().lerp(c, borderB)], 0],
+      [[b.clone().lerp(a, borderA), b, c, c.clone().lerp(d, borderB)], 1],
+    ] : [[[a, b, c, d], 0]];
+    for (const [stripe, finishIndex] of stripes) {
+      const outline = stripe.map(plan);
+      const rings = matching.length || landing ? deckDifference(outline, matching, landing) : [[outline]];
+      for (const polygon of rings) {
+        const paths = polygon.map((ring) => {
+          const closed = ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1];
+          return closed ? ring.slice(0, -1) : ring;
+        });
+        if (paths[0].length < 3) continue;
+        fragments.push(paths);
+        const shape = paths.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
+        const triangles = ShapeUtils.triangulateShape(shape[0], shape.slice(1));
+        const indices = paths.flat().map(([x, z]) => {
+          const p = point(x, height(x, z), z);
+          const t = clamp(p.clone().sub(points[i]).setY(0).dot(axis) / squared, 0, 1);
+          const left = a.clone().lerp(d, t);
+          const right = b.clone().lerp(c, t).sub(left).setY(0);
+          const u = clamp(p.clone().sub(left).setY(0).dot(right) / Math.max(1e-5, right.lengthSq()), 0, 1);
+          const match = surveyed.length && onSurvey(p, nearby + .0001);
+          // The new boundary shares the height of the actual walk at the seam.
+          if (match) {
+            p.y = match.y;
+            for (const [at, port] of ports.entries()) {
+              if (horizontalDistance(p, port) <= 20) seams[at].push(p);
+            }
           }
+          const standard = sheetDepth(u, depth, ctx.shell);
+          const thickness = apron ? mix(standard, apron.thickness, mix(blends[i], blends[i + 1], t)) : standard;
+          return vertex([x, z], p.y, thickness);
+        });
+        for (const [u, v, w] of triangles) {
+          const a = indices[u], b = indices[v], c = indices[w];
+          if (a === b || b === c || c === a) continue;
+          const x = vertices[b * 3] - vertices[a * 3], z = vertices[b * 3 + 2] - vertices[a * 3 + 2];
+          const dx = vertices[c * 3] - vertices[a * 3], dz = vertices[c * 3 + 2] - vertices[a * 3 + 2];
+          if (Math.abs(z * dx - x * dz) <= 1e-8) continue;
+          cap.push(a, ...(z * dx - x * dz > 0 ? [b, c] : [c, b]));
+          capFinishes.push(finishIndex);
         }
-        return vertex([x, z], p.y, sheetDepth(u, depth, ctx.shell));
-      });
-      for (const [u, v, w] of triangles) {
-        const a = indices[u], b = indices[v], c = indices[w];
-        if (a === b || b === c || c === a) continue;
-        const x = vertices[b * 3] - vertices[a * 3], z = vertices[b * 3 + 2] - vertices[a * 3 + 2];
-        const dx = vertices[c * 3] - vertices[a * 3], dz = vertices[c * 3 + 2] - vertices[a * 3 + 2];
-        if (Math.abs(z * dx - x * dz) <= 1e-8) continue;
-        cap.push(a, ...(z * dx - x * dz > 0 ? [b, c] : [c, b]));
       }
     }
+    // Offset strips on a tight turn can overlap. Keep a single cap at their common level.
+    nearbyPaving.push({ ring: bounds, bounds: range, height, low: Math.min(a.y, d.y), high: Math.max(a.y, d.y) });
   }
 
-  const loft = stitchCap(cap, vertices, levels);
+  const { faces: loft, material } = stitchCap(cap, vertices, levels, capFinishes);
   separatePointContacts(loft, vertices, levels);
   const count = levels.length;
   const facesByEdge = new Map();
-  const indices = [...loft];
+  const batches = [[], []];
   for (let i = 0; i < loft.length; i += 3) {
     const [a, b, c] = loft.slice(i, i + 3);
-    indices.push(a + count, c + count, b + count);
+    const batch = batches[material[i / 3]];
+    batch.push(a, b, c);
+    (apron ? batches[1] : batch).push(a + count, c + count, b + count);
     for (const [u, v] of [[a, b], [b, c], [c, a]]) {
       const key = Math.min(u, v) + ',' + Math.max(u, v);
       if (facesByEdge.has(key)) facesByEdge.delete(key);
       else facesByEdge.set(key, [u, v]);
     }
   }
-  for (const [a, b] of facesByEdge.values()) indices.push(b, a, a + count, b, a + count, b + count);
+  for (const [a, b] of facesByEdge.values()) (apron ? batches[1] : batches[0]).push(b, a, a + count, b, a + count, b + count);
   const bottom = vertices.map((n, i) => i % 3 === 1 ? n - levels[Math.floor(i / 3)] : n);
   const name = route.through ? 'Public passage merged with the district decks' : 'Paved approach with surveyed deck junction';
-  if (loft.length) mesh(parent, buffer([...vertices, ...bottom], indices), finish, name);
+  if (loft.length) {
+    const geometry = buffer([...vertices, ...bottom], batches.flat());
+    if (apron) for (const [i, batch] of batches.entries()) geometry.addGroup(i ? batches[0].length : 0, batch.length, i);
+    mesh(parent, geometry, apron ? [finish, apron.finish] : finish, name);
+  }
   const paving = [];
   for (let i = 0; i < loft.length; i += 3) {
     const tri = loft.slice(i, i + 3).map((index) => point(...vertices.slice(index * 3, index * 3 + 3)));

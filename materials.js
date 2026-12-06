@@ -183,6 +183,7 @@ export function applyMaterialStudy(model, study) {
   model.traverse((mesh) => {
     if (!mesh.isMesh || mesh.userData.previewContext || mesh.userData.networkColour || mesh.userData.keepMaterial) return;
     function apply(key, original) {
+      if (original?.isMeshBasicMaterial) return original;
       const zone = meshZone(mesh, key);
       const finish = zone && finishesFor(zone)[study.zones[zone]];
       if (!finish) return original;

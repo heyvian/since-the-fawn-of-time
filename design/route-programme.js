@@ -25,14 +25,20 @@ function terminal(route, ctx) {
   return { point: q, normal: tangent(route.points, i).negate(), tangent: lateral(route.points, i), width: route.width, landing: 'ground' };
 }
 
+export function arrivalForm(entry, settings, use) {
+  const allowed = entranceOptions(entry.landing, use, entry.width);
+  const family = settings.entrance;
+  return family === 'auto' || (family !== 'plain' && !allowed.includes(family))
+    ? allowed[settings.variation % allowed.length] : family;
+}
+
 function entrance(parent, route, routes, ctx, finish) {
   const end = terminal(route, ctx);
   if (!end) return;
   const { settings, use } = route;
   const variation = settings.variation;
-  const choices = entranceOptions(end.landing, use, end.width);
-  let family = settings.entrance;
-  if (family === 'auto' || (family !== 'plain' && !choices.includes(family))) family = choices[variation % choices.length];
+  const family = arrivalForm(end, settings, use);
+  if (route.landingShape || (ctx.terraceClearance && route.through)) return;
   route.entrance = family;
   if (family === 'plain') return;
 
@@ -59,7 +65,8 @@ function entrance(parent, route, routes, ctx, finish) {
   const otherPaths = routes.flatMap((r) => r === route ? [] : [r, r.branch].filter(Boolean));
   const conflict = otherPaths.some((r) => r.points.some((v) => v.y > q.y - .45 && v.y < q.y + height + .25
     && bounds.some((edge) => horizontalDistance(edge, v) < r.width * .50 + .22)));
-  if (conflict || !clearOfMass(bounds, ctx.obstacles, q.y, height)) {
+  if (conflict || !clearOfMass(bounds, ctx.obstacles, q.y, height)
+    || (ctx.terraceClearance && !ctx.terraceClearance.structureClears(bounds, q.y, q.y + height + 1))) {
     route.entrance = 'plain';
     return;
   }
@@ -213,6 +220,7 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
   for (const i of stops) {
     if (made.length >= budget) break;
     const q = points[i];
+    if (route.landingShape && horizontalDistance(q, route.entry.point) < route.landingShape.length + 2) continue;
     if (horizontalDistance(q, ctx.pointAt) > siteReach || made.some((p) => horizontalDistance(q, p) < 5.7)
       || (route.entry && horizontalDistance(q, route.entry.point) < 5.5)) continue;
     const run = horizontalDistance(points[i - 2], points[i + 2]);
@@ -236,6 +244,7 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
       if (intrudes || placed.some(({ point, radius }) => Math.abs(point.y - q.y) < 2.6
         && horizontalDistance(point, spot) < radius + length * .52)
         || footprint.some((point) => ctx.districtSurface(point))
+        || (ctx.terraceClearance && !ctx.terraceClearance.structureClears(footprint, q.y, q.y + (kind === 'stall' ? 2.6 : 1.15)))
         || !clearOfMass(footprint, ctx.obstacles, q.y, kind === 'stall' ? 2.6 : 1.1)
         || [...others, ...(ctx.socialLinks ?? [])].some((r) => r.points.some((station) => Math.abs(station.y - q.y) < 2.6
           && horizontalDistance(station, spot) < r.width * .55 + depth * .55))) continue;
@@ -252,7 +261,8 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
       if (kind === 'plaza') route.plazas += 1;
       if (kind === 'plaza' || kind === 'bench') {
         const roofSafe = footprint.every((v) => ctx.envelopeAllowance(v.clone().setY(v.y + 2.9)));
-        if (roofSafe && weatherTerrace(layby, spot, along, across, length, depth, ctx)) route.weatherShelters += 1;
+        if (roofSafe && (!ctx.terraceClearance || ctx.terraceClearance.structureClears(footprint, q.y, q.y + 3.15))
+          && weatherTerrace(layby, spot, along, across, length, depth, ctx)) route.weatherShelters += 1;
       }
       if (patina > 43 && publicUse && !route.patinaCells && kind !== 'stall') {
         const support = spot.clone().addScaledVector(across, sign * depth * .42);

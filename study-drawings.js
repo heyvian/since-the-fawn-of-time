@@ -184,7 +184,9 @@ function drawingLabels(card, type, cut) {
     const first = podiumOpenings[0], top = podiumOpenings.at(-1);
     const viewDown = first === top ? `The atrium opening is ${Math.round(first.atriumArea)} m².`
       : `The view toward the court widens from ${Math.round(first.atriumArea)} m² at level ${first.level} to ${Math.round(top.atriumArea)} m² at level ${top.level}.`;
-    if (court) add('Open courtyard', `${metres(court.width)} × ${metres(court.depth)} ${courtyardPrograms[court.use].toLowerCase()}. ${viewDown}`,
+    const wrap = data.towerFit.wrapOpening;
+    const openWrap = wrap?.resolved ? ` The opening runs through all ${podiumLevels} terraces and spans ${Math.round(wrap.resolved)}% of the wrap.` : '';
+    if (court) add('Open courtyard', `${metres(court.width)} × ${metres(court.depth)} ${courtyardPrograms[court.use].toLowerCase()}. ${viewDown}${openWrap}`,
       [court.x, data.design.grade + .30, court.z]);
     const sky = spans.find(({ type }) => type === 'sky');
     if (sky) part(`Sky gallery 1 · level ${sky.floor}`, 'Gallery as envelope extension', `The enclosure spans ${metres(sky.openSpan)} between matching level ${sky.floor} landings with a ${metres(sky.width)} deck. Floor-to-floor height ${metres(pitch)}.`);

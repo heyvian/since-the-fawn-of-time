@@ -9,7 +9,7 @@ export function guardBand(parent, samples, p, complete) {
     : p.glazingField && p.glazingField !== 'grid' ? p.glazingField : p.language === 'folded' ? 'warped' : 'voronoi';
   const glazingPanelSize = panelSpan({ fieldScale: 47, ...p }, fromCladding) * 100;
   const positions = [[], []], faces = [[], []];
-  const top = samples.map((q, i) => q.clone().setY(q.y + 1.08 + faceWave(p, i / samples.length, q.y / 30, finish) * .16));
+  const top = samples.map((q) => q.clone().setY(q.y + 1.08 + faceWave(p, (q.x * .71 + q.z) / 28, q.y / 30, finish) * .16));
   const add = (shape, type) => {
     const offset = positions[type].length / 3;
     positions[type].push(...shape.flatMap((q) => q.toArray()));
@@ -31,6 +31,57 @@ export function guardBand(parent, samples, p, complete) {
     if (faces[i].length) mesh(host, buffer(positions[i], faces[i]), i ? 'viewScreen' : 'edge',
       i ? 'Transparent guard infill' : 'Cellular railing screen');
   }
+}
+
+export function landingRailJoins(entry, width, side) {
+  const ring = entry.deck.outer, count = ring.length;
+  const at = (index) => ring[(index % count + count) % count];
+  const across = Math.sign(side.dot(entry.tangent)) || 1;
+  const result = [-1, 1].map((sign) => {
+    const direction = sign * across;
+    let reach = Math.max(.55, width / 2 - .14);
+    let index = entry.index;
+    for (let j = 0; j < count; j += 1) {
+      const distance = horizontalDistance(at(index), at(index + direction));
+      if (reach <= distance) {
+        const t = reach / distance;
+        const sector = (Math.min(index, index + direction) % count + count) % count;
+        return { sign, index: index + direction * t, sector, point: at(index).clone().lerp(at(index + direction), t) };
+      }
+      reach -= distance;
+      index += direction;
+    }
+    return null;
+  });
+  if (result.some((end) => !end || entry.deck.cut.includes(end.sector))) return null;
+  const lo = Math.min(...result.map(({ index }) => index));
+  const hi = Math.max(...result.map(({ index }) => index));
+  if (entry.deck.cut.some((sector) => {
+    const local = sector + Math.round((entry.index - sector) / count) * count;
+    return local < hi && local + 1 > lo;
+  })) return null;
+  return result;
+}
+
+export function terraceRailStations(outer, cuts, entries) {
+  const count = outer.length;
+  const openings = entries.map(({ index, railJoins }) => ({ center: index, ends: railJoins,
+    start: Math.min(...railJoins.map((q) => q.index)), end: Math.max(...railJoins.map((q) => q.index)) }));
+  const nodes = [
+    ...outer.map((point, index) => ({ point, index, join: false })),
+    ...openings.flatMap(({ ends }) => ends.map(({ point, index }) => ({ point, index: (index % count + count) % count, join: true }))),
+  ].sort((a, b) => a.index - b.index || Number(b.join) - Number(a.join))
+    .filter((node, i, sorted) => i === 0 || node.index - sorted[i - 1].index > 1e-7);
+  // Insert a break inside even an opening whose two rail joins fall in the same terrace segment.
+  const gaps = openings.map(({ start, end }) => ({ point: outer[0], index: ((start + end) * .5 + count) % count, join: false }));
+  return [...nodes, ...gaps].sort((a, b) => a.index - b.index).map((node) => {
+    const { index, join } = node;
+    const open = openings.some(({ center, start, end }) => {
+      const along = index + Math.round((center - index) / count) * count;
+      return along > start + 1e-6 && along < end - 1e-6;
+    });
+    return { ...node, available: !open && (join || (!cuts.includes(Math.floor(index)) && !cuts.includes((Math.floor(index) + count - 1) % count))) };
+  });
 }
 
 export function segmentedGuards(parent, ring, allowed, p, wrap = false) {

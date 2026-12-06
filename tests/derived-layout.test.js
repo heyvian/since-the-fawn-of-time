@@ -16,6 +16,7 @@ import { applyMaterialStudy, clearMaterialStudy, defaultMaterialStudy } from '..
 import { buildModel, disposeModel, presets } from '../models.js';
 import { surveyFor } from '../parcel-layout.js';
 import { shellFor } from '../shell-study.js';
+import { terraceClearance } from '../design/terrace-clearance.js';
 
 function iteration(preset) {
   const definition = presets[preset];
@@ -262,7 +263,26 @@ test('tower studies resolve layout, grade, openings and seasonal programme witho
   for (const route of data.sitePlan.paths) assert.deepEqual(route.port, surveyFor('tower').tiers[route.tier].port);
   const mesh = winter.getObjectByName('High network · sampled Maya deck');
   assert.equal(mesh.material.color.getHexString(), 'ab465b');
-  assert.equal(winter.getObjectByName('Paved approach with surveyed deck junction').material.color.getHexString(), 'ab465b');
+  const approach = winter.getObjectByName('Paved approach with surveyed deck junction').material;
+  assert.equal((Array.isArray(approach) ? approach[0] : approach).color.getHexString(), 'ab465b');
+  assert.equal(new Set(data.towerFit.podiumOpenings.map(({ sectors }) => sectors)).size, 1);
+  function railCaps(host) {
+    const caps = [];
+    host.traverse((obj) => {
+      if (obj.name !== 'Rolled guard cap') return;
+      for (const sign of [-1, 1]) caps.push(point(0, sign * obj.geometry.parameters.height / 2, 0)
+        .applyQuaternion(obj.quaternion).add(obj.position));
+    });
+    return caps;
+  }
+  const pathCaps = railCaps(winter.getObjectByName('Fixed site routes and thresholds'));
+  const terraceCaps = railCaps(winter.getObjectByName('Shared podium and open courtyard'));
+  const joins = data.sitePlan.paths.flatMap((path) => path.terraceRailJoins ?? []);
+  assert.ok(joins.length >= 2);
+  for (const [x, y, z] of joins) {
+    const atJoin = (q) => Math.hypot(q.x - x, q.z - z) < 1e-4 && q.y > y + 1;
+    assert.ok(pathCaps.filter(atJoin).some((a) => terraceCaps.filter(atJoin).some((b) => a.distanceTo(b) < 1e-4)));
+  }
   const summer = buildModel({ ...source, climate: { ...source.climate, month: 6 } });
   assert.equal(summer.userData.sitePlan.courtyard.use, 'pool');
   assert.ok(summer.getObjectByName('Swim lane marking'));
@@ -477,6 +497,21 @@ test('bearing clearance checks the span between the footing and attachment', () 
   assert.equal(supportClears(point(0, 0, 0), point(0, 7, 0), .33, ctx), false);
   assert.equal(supportClears(point(0, 0, 3), point(0, 7, 3), .33, ctx), true);
   assert.equal(supportClears(point(0, 0, 3), point(0, 7, -2), .33, ctx), false);
+});
+
+test('terrace clearance checks the full swept strip between sparse route stations', () => {
+  const square = (r) => [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, z]) => point(x, 4, z));
+  const deck = { outer: square(5), inner: square(3), cut: [], level: 1 };
+  const ctx = { shell: shellFor(presets.tower.defaults) };
+  const clearance = terraceClearance([deck], ctx);
+  const path = [point(-8, 1.9, 0), point(8, 1.9, 0)];
+  assert.equal(clearance.evaluate(path, () => 2).avoid.length, 1);
+  const lower = path.map((q) => q.clone().setY(0));
+  assert.ok(clearance.evaluate(lower, () => 2).minimum > 2.6);
+  assert.equal(clearance.evaluate(lower, () => 2).avoid.length, 0);
+  const edge = [point(-2, 1.9, 2.65), point(2, 1.9, 2.65)];
+  assert.equal(clearance.evaluate(edge, () => .5).avoid.length, 0);
+  assert.equal(clearance.evaluate(edge, () => 2).avoid.length, 1);
 });
 
 test('finish changes preserve mesh positions and restore the clay model', () => {

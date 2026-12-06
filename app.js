@@ -458,8 +458,16 @@ function renderSitePlacement(iteration, changed) {
 function renderFitStudy(model) {
   const host = $('#fit-study');
   const routes = $('#site-measurements');
+  const wrapReadout = $('#courtyard-wrap-fit');
   host.replaceChildren();
   routes.replaceChildren();
+  const wrap = model?.userData.towerFit?.wrapOpening;
+  if (wrapReadout) {
+    wrapReadout.hidden = !wrap?.requested;
+    if (wrap?.requested) wrapReadout.textContent = wrap.resolved
+      ? `${Math.round(wrap.resolved)}% opens across all terrace levels with ${wrap.requested}% requested.`
+      : 'This placement and bearing leave too little space for a shared opening.';
+  }
   if (!model) {
     host.hidden = true;
     return;

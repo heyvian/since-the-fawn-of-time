@@ -96,6 +96,10 @@ export function renderConnectionControls(iteration, slider, changed) {
     });
     const courtyard = inspector('courtyard', 'Seasonal courtyard');
     const programme = iteration.courtyard;
+    const wrapFit = document.createElement('p');
+    wrapFit.id = 'courtyard-wrap-fit';
+    wrapFit.className = 'inspector-help';
+    wrapFit.hidden = true;
     courtyard.fields.append(
       selectField('courtyard-use', 'Courtyard use', courtyardPrograms, programme.use, (use) => {
         programme.use = use;
@@ -106,6 +110,7 @@ export function renderConnectionControls(iteration, slider, changed) {
       slider('courtyard', ['atriumSpread', 'Widen the opening on upper terraces', 0, 100, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['podiumCut', 'Open the podium wrap', 0, 65, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['cutBearing', 'Opening direction', -180, 180, '°'], iteration.params, () => changed(false)),
+      wrapFit,
       selectField('terrace-door', 'Tower entrances from terraces', terraceDoorTypes, iteration.params.terraceDoor, (value) => {
         iteration.params.terraceDoor = value;
         changed(true);
@@ -195,7 +200,7 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
   if (survey) paintDeckPlan(context, survey, plan.palette, pixel);
   if (plan.courtyard) {
     const { x, z, width, depth, use, ring } = plan.courtyard;
-    const fills = { terrace: '#d9c8af', pool: '#84b8c0', rink: '#c4e0e6', garden: '#9eaa8d' };
+    const fills = { terrace: '#d9c8af', pool: '#84b8c0', rink: '#c4e0e6', garden: '#9eaa8d', maze: '#9eaa8d' };
     context.fillStyle = fills[use];
     context.beginPath();
     if (ring) {

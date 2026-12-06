@@ -136,6 +136,7 @@ export function generate(iteration, imported, detailing) {
     lean: plan.lean, podiumOpenings: plan.podium.map(({ level, cut, outer, inner }) => ({
       level, sectors: cut?.length ?? 0, atriumArea: area(inner), terraceArea: area(outer) - area(inner),
     })),
+    wrapOpening: { requested: params.podiumCut, resolved: plan.podium[0].cut.length * 100 / plan.podium[0].outer.length },
     bridgeLayout: request.connections?.sky?.layout ?? 'parallel',
     adaptableBays: form.userData.adaptableBays,
     roofs: plan.pair.map(({ roof }) => roof),
@@ -163,11 +164,13 @@ export function generate(iteration, imported, detailing) {
     encounterLinks: (ctx.socialLinks ?? []).map(({ mode, tiers, length }) => ({ mode, tiers, length })),
     courtyard: plan.basin ? { x: plan.basin.center.x, z: plan.basin.center.z, width: plan.basin.width,
       depth: plan.basin.depth, use: plan.basin.use, ring: plan.basin.ring.map((q) => [q.x, q.z]) } : undefined,
-    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction,
+    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction, terraceHeadroom,
       entrance, furniture, use, plazas, patinaCells, weatherShelters, pavement }) => ({
       tier, port: start.toArray(), endPort: outlet?.toArray(), points: points.map((q) => [q.x, q.z]),
       sourceJunction, outletJunction, pavement,
       entrance, furniture, use, plazas, patinaCells, weatherShelters, threshold: entry?.landing,
+      terraceHeadroom,
+      terraceRailJoins: entry?.railJoins?.map(({ point }) => point.toArray()),
       alternateLevel: entry?.alternateLevel, lift: Boolean(entry?.lift),
       profile: points.map((q) => q.y),
       mode: points.length ? 'built' : 'unfitted', width, program: entry?.program, landingOwner: entry?.owner, label: source.label, failure,
@@ -181,7 +184,7 @@ export function generate(iteration, imported, detailing) {
   root.userData.buildMeasurements = routes.map((route) => ({
     tier: route.tier, length: route.length ?? 0,
     steepest: Math.max(route.steepest ?? 0, ...[route.branch, route.secondLobby].filter(Boolean).map((link) => routeMetrics(link).steepest)),
-    sourceElevation: route.start.y, exitElevation: route.outlet?.y, clearance: route.clearance ?? null,
+    sourceElevation: route.start.y, exitElevation: route.outlet?.y, clearance: route.terraceHeadroom ?? route.clearance ?? null,
     crossing: route.tunnel ? 'tunnel' : route.choice === 'elevated' ? 'elevated' : 'original',
     headroom: route.tunnel ? detail.headroom / 10 : null, failure: route.failure,
     requestedCrossing: route.choice, clearanceTarget: detail?.headroom / 10 || null,

@@ -6,12 +6,13 @@ import { area, atHeight, beam, box, buffer, center, clamp, closedShell, deck, gr
 import { fitPortal, portalBreaks, portalFraction, portalPoint, portalSpan } from './portals.js';
 import { hull, inside, makeLanding } from './routes.js';
 import { arenaSection, bladeRing, terraceRing, venueSection } from './studio-profiles.js';
-import { fitTowerPlacement, growRoofShoulders, leanTowers, parcelTerrace, podiumOpening, renderCourtyard, renderRoof } from './tower-public.js';
+import { fitTowerPlacement, growRoofShoulders, leanTowers, parcelTerrace, renderCourtyard, renderRoof } from './tower-public.js';
+import { terraceUnderside } from './terrace-clearance.js';
 import { climateProfile } from './environment.js';
 import { renderMarketStall } from './route-programme.js';
 import { shellArch } from '../shell-study.js';
 import { addCellField, beadPanel, beadPatch, beadReturn, beadSurface, envelopeCell, panelSpan, printApplies, wallIsOpaque } from './envelope.js';
-import { guardBand, segmentedGuards } from './guard-bands.js';
+import { guardBand, segmentedGuards, terraceRailStations } from './guard-bands.js';
 import { supportClears } from './supports.js';
 
 function ringProfile({ width, depth, y, t = 0, p, dx = 0, dz = 0, angle = 0, reverse = 1, lift = 0, scale = 1 }) {
@@ -43,17 +44,25 @@ function inward(ring, factor) {
   return ring.map((q) => c.clone().lerp(q, factor).setY(q.y));
 }
 
-function ringPlate(parent, outer, inner, outerBottom, innerBottom, finish, name) {
+function ringPlate(parent, outer, inner, outerBottom, innerBottom, finish, name, cut = []) {
   const count = outer.length;
   const positions = [outer, inner, innerBottom, outerBottom].flatMap((ring) => ring.flatMap((q) => q.toArray()));
   const indices = [];
   for (let r = 0; r < 4; r += 1) {
     const next = (r + 1) % 4;
     for (let i = 0; i < count; i += 1) {
+      if (cut.includes(i)) continue;
       const j = (i + 1) % count;
       indices.push(r * count + i, next * count + i, r * count + j,
         r * count + j, next * count + i, next * count + j);
     }
+  }
+  for (const [index, reverse] of [[cut[0], false], [(cut.at(-1) + 1) % count, true]]) {
+    if (!cut.length) break;
+    const cap = [index, count + index, count * 2 + index, count * 3 + index];
+    if (reverse) cap.reverse();
+    const [a, b, c, d] = cap;
+    indices.push(a, b, c, a, c, d);
   }
   return mesh(parent, buffer(positions, indices), finish, name);
 }
@@ -484,7 +493,8 @@ function towerPlan(p, ctx) {
     volumeObstacle(body, Math.min(a, body.rings.length - 1), Math.min(b, body.rings.length - 1))));
   const court = ctx.pose(point(0, g, p.depth * .06));
   const otherLobby = (entry, point) => residentialDoors('low', pair.find(({ key }) => key !== entry?.owner), point);
-  return { pair, lean, placement, podium, bridges, obstacles, targets, arrivals, otherLobby, terraceIndex, plazaLevel, pitch, court,
+  const sharedLobby = podiumDoors('low', podium[0], 3.2);
+  return { pair, lean, placement, podium, bridges, obstacles, targets, arrivals, otherLobby, sharedLobby, terraceIndex, plazaLevel, pitch, court,
     requested: sky.mode === 'off' ? 0 : sky.count, roofRequested: roof.mode !== 'off',
     footprints: [...pair.flatMap((body) => body.rings.map((ring, i) => ({ cell: 0, ring, upper: i > 0 }))),
       ...podium.map(({ outer }) => ({ cell: 0, ring: outer, upper: true }))] };
@@ -494,7 +504,6 @@ function fitTerraceDoors(plan, doors, p, ctx) {
   const result = [];
   for (const terrace of plan.podium) {
     const { level, outer, inner } = terrace;
-    terrace.cut = podiumOpening(terrace, p, ctx, doors, plan.pair);
     const plates = outer.flatMap((q, i) => {
       const j = (i + 1) % outer.length;
       return terrace.cut.includes(i) ? [] : [hull([q, outer[j], inner[j], inner[i]])];
@@ -541,18 +550,11 @@ function podiumProgram(parent, p, ctx, plan, doors, terraceDoors) {
   for (const [index, podium] of plan.podium.entries()) {
     const { outer, inner, level } = podium;
     const host = group(ribbons, `Public podium level ${level}`);
-    const underside = (ring) => ring.map((q, i) => q.clone().setY(q.y - thickness - ctx.shell.gauge
-      - .37 * ctx.shell.rise * shellArch(ctx.shell, Math.sin(i / ring.length * tau))));
+    const lowerOuter = terraceUnderside(outer, ctx), lowerInner = terraceUnderside(inner, ctx);
     const cut = podium.cut;
-    if (!cut.length) ringPlate(host, outer, inner, underside(outer), underside(inner), 'path', 'Continuous occupied podium ring');
-    else {
-      const a = underside(outer), b = underside(inner);
-      const first = cut.at(-1) + 1;
-      const rows = Array.from({ length: outer.length - cut.length + 1 }, (_, i) => {
-        const j = (first + i) % outer.length;
-        return [outer[j], inner[j], b[j], a[j]];
-      });
-      solid(host, rows, 'path', 'Podium ring with protected courtyard opening');
+    ringPlate(host, outer, inner, lowerOuter, lowerInner, 'path',
+      cut.length ? 'Podium ring with protected courtyard opening' : 'Continuous occupied podium ring', cut);
+    if (cut.length) {
       for (const j of [cut[0], (cut.at(-1) + 1) % outer.length]) {
         guardBand(host, [outer[j], inner[j]], p, false);
       }
@@ -583,13 +585,16 @@ function podiumProgram(parent, p, ctx, plan, doors, terraceDoors) {
     }
     for (const ring of [outer, inner]) {
       const bodyShapes = plan.pair.map(({ rings }) => hull(rings[Math.min(level, rings.length - 1)]));
-      const safe = ring.map((q, i) => !cut.includes(i) && !cut.includes((i + ring.length - 1) % ring.length)
-        && !bodyShapes.some((shape) => inside(q, shape, -.22))
+      const joined = ring === outer ? doors.filter((door) => door.deck === podium && door.railJoins) : [];
+      const stations = terraceRailStations(ring, cut, joined);
+      const safe = stations.map(({ point: q, join, available }) => available && (join || (
+        !bodyShapes.some((shape) => inside(q, shape, -.22))
         && !terraceDoors.some((door) => door.terrace === level && horizontalDistance(q, door.landing) < door.width * .66
           && horizontalDistance(q, door.point) < door.reach + .38)
-        && !doors.some((door) => Math.abs(door.point.y - q.y) < .27 && horizontalDistance(door.point, q) < door.width * .58 + .25)
-        && !paths.some(({ points, width }) => points.some((at) => Math.abs(at.y - q.y) < .20 && horizontalDistance(at, q) < width * .50 + .22)));
-      segmentedGuards(host, ring, safe, p, true);
+        && !doors.some((door) => !joined.includes(door) && Math.abs(door.point.y - q.y) < .27 && horizontalDistance(door.point, q) < door.width * .58 + .25)
+        && !paths.some(({ points, width, entry }) => !joined.includes(entry)
+          && points.some((at) => Math.abs(at.y - q.y) < .20 && horizontalDistance(at, q) < width * .50 + .22)))));
+      segmentedGuards(host, stations.map(({ point }) => point), safe, p, true);
     }
   }
 

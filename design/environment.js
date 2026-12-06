@@ -72,7 +72,8 @@ export function renderEnvironment(parent, panels, routes, ctx) {
   for (const route of routes) {
     if (route.points.length < 5 || !route.entry) continue;
     const gate = route.entry;
-    const formed = ['shell', 'lobby', 'colonnade'].includes(route.entrance);
+    const apron = route.landingShape ?? route.branch?.landingShape;
+    const formed = apron || ['shell', 'lobby', 'colonnade'].includes(route.entrance);
     if (!formed && settings.shade && gate.normal.dot(e.horizontal) > .28 && e.sun.y > 0) {
       const publicShade = group(roof, 'Sunward arrival canopy');
       const depth = mix(.9, 4.2, settings.shade / 100);
@@ -101,14 +102,16 @@ export function renderEnvironment(parent, panels, routes, ctx) {
         winds.add(sector(gate.normal));
       }
     }
-    if (!formed && e.enclosure > .025 && gate.owner) {
-      const weather = group(roof, 'Seasonal threshold vestibule');
+    if ((!formed || apron) && e.enclosure > .025 && gate.owner) {
+      const weather = group(roof, apron ? 'Wind screens rooted in the arrival shell' : 'Seasonal threshold vestibule');
       const length = .55 + e.enclosure * 2.0;
       for (const sign of [-1, 1]) {
-        const a = gate.point.clone().addScaledVector(gate.tangent, sign * (gate.width * .5 + .38));
+        const a = gate.point.clone().addScaledVector(gate.tangent, sign * (apron ? gate.width * .48 : gate.width * .5 + .38));
         const b = a.clone().addScaledVector(gate.normal, length);
         if (!ctx.envelopeAllowance(b)) continue;
-        skin(weather, [[a, b], [a.clone().setY(a.y + 2.42), b.clone().setY(b.y + 2.42)]],
+        const height = apron ? 1.27 + .66 * e.enclosure : 2.42;
+        if (ctx.terraceClearance && !ctx.terraceClearance.structureClears([a, a.clone().lerp(b, .5), b], a.y, a.y + height)) continue;
+        skin(weather, [[a, b], [a.clone().setY(a.y + height), b.clone().setY(b.y + height * .86)]],
           'glass', 'Removable cold-weather screen');
         warmScreens += 1;
       }
