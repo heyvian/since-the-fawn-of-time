@@ -2,7 +2,7 @@ import { beam, buffer, center, clamp, cubic, group, horizontalDistance, lateral,
 import { portalBreaks, portalPoint } from './portals.js';
 import { hull, inside, makeLanding, sweptCrossings } from './routes.js';
 import { shellArch } from '../shell-study.js';
-import { addCellField, faceWave, panelSpan, printBays, printedGlazing } from './envelope.js';
+import { addCellField, beadPanel, beadSurface, faceWave, panelSpan, printApplies } from './envelope.js';
 
 function arcPort(ring, i, width, owner) {
   return makeLanding(ring, i, ring[0].y, width, owner);
@@ -261,12 +261,15 @@ function wrapBridgeFacade(parent, rows, points, facade, allowance) {
       if (j < end && horizontalDistance(points[j], points[end]) < target * .42) j = end;
       const glazing = [line(i, sill), line(i, head), line(j, head), line(j, sill)];
       const apron = [line(i, foot), line(i, sill), line(j, sill), line(j, foot)];
-      if (printAmount > 32) printedGlazing(glazing, side(i), facade, add);
-      else if (glazingField !== 'grid') addCellField(glazing, side(i), glazingField, facade, i, false, add, allowance,
-        Math.max(0, facade.windowRelief) / 310);
-      if (claddingField !== 'grid') addCellField(apron, side(i), claddingField, facade, i, true, add, allowance,
-        Math.max(0, facade.claddingRelief) / 300, { floor: 0, column: i, count: span, columns: j - i });
-      else if (printAmount) printBays(apron, side(i), { ...facade, printAmount: printAmount * .43 }, 0, i, span, add, allowance);
+      for (const [quad, field, cladding, relief] of [[glazing, glazingField, false, facade.windowRelief],
+        [apron, claddingField, true, facade.claddingRelief]]) {
+        const profile = printApplies(facade, cladding) ? beadSurface(quad, side(i), { ...facade, printAmount: printAmount * .44 }, {
+          floor: 0, column: i, count: span, columns: j - i, fade: (u) => smooth(clamp(Math.min(i + (j - i) * u - portalKeepout,
+            end - i - (j - i) * u) / 4, 0, 1)),
+        }, allowance) : undefined;
+        if (field !== 'grid') addCellField(quad, side(i), field, facade, i, cladding, add, allowance, Math.max(0, relief) / 310, profile);
+        else if (profile) beadPanel(profile, cladding, !cladding && facade.glazingStyle === 'framed', 0, add);
+      }
       i = j;
     }
   }

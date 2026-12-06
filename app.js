@@ -1,5 +1,5 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { beadOptions, beadsFor, crownForms, facadeFields, glazingStyles, networkPalettes, reliefPatterns, roofUses, sites } from './connections.js';
+import { beadOptions, beadsFor, crownForms, facadeFields, glazingStyles, networkPalettes, printScopes, reliefPatterns, roofUses, sites } from './connections.js';
 import { climateAt, climateControls, climateSource, months } from './climate.js';
 import { researchPrinciples } from './research.js';
 import { shellProfiles, shellSliders } from './shell-study.js';
@@ -420,6 +420,7 @@ function renderEnvelope(iteration, changed) {
     choose('windowPattern', 'Glazing relief distribution', reliefPatterns),
   ]);
   inspectorSection(host, 'Printed courses', [
+    choose('printScope', 'Apply bead profile to', printScopes),
     tune(['printAmount', 'Bead relief', 0, 100, '%']),
     selectField('envelope-beadsPerFloor', 'Beads per floor', beadOptions, beadsFor(p) === .5 ? '.5' : String(beadsFor(p)),
       (value) => { p.beadsPerFloor = Number(value); changed(true); }),

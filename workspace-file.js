@@ -1,7 +1,7 @@
 import { maxReferenceBytes } from './assets.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
-import { beadsFor, bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses,
+import { beadsFor, bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses, printScopes,
   reliefPatterns, roofUses, routeDefaults, routeForms, routeLandings, routePatterns, routeStudyDefaults,
   routeUses, sites, tiers, towerLinkDefaults, towerPrograms, towerStudyDefaults } from './connections.js';
 import { critique, formDetails, grounding, importedDefaults } from './design/catalog.js';
@@ -111,6 +111,7 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !number(newParams.roofGrowth, 0, 100) || !number(newParams.roofRise, 0, 100)
     || !choice(newParams.claddingField, facadeFields) || !choice(newParams.glazingField, facadeFields)
     || !number(newParams.fieldScale, 0, 100) || !number(newParams.printAmount, 0, 100) || !choice(newParams.printCourse, printCourses)
+    || !choice(newParams.printScope, printScopes)
     || !(beadsFor(params) === .5 || Number.isInteger(beadsFor(params)) && number(beadsFor(params), 1, 10))
     || !number(newParams.seamRotation, -180, 180) || !number(newParams.seamStagger, 0, 100)
     || !object(connections) || Object.keys(connections).length !== 2

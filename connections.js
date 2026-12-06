@@ -43,12 +43,13 @@ export const facadeFields = { grid: 'Panel grid', hex: 'Hexagonal cells', warped
 export const printCourses = { floor: 'One bead per floor', half: 'Two beads per floor', wide: 'One bead per two floors' };
 export const beadOptions = { '.5': printCourses.wide, ...Object.fromEntries(Array.from({ length: 10 }, (_, i) =>
   [String(i + 1), `${i + 1} ${i ? 'beads' : 'bead'} per floor`])) };
+export const printScopes = { both: 'Cladding and glazing', cladding: 'Cladding only', glazing: 'Glazing only' };
 export const beadsFor = (p) => p?.beadsPerFloor ?? ({ wide: .5, half: 2 }[p?.printCourse] ?? 1);
 export const towerStudyDefaults = { towerLean: 0, podiumCut: 0, cutBearing: 0,
   claddingRelief: 0, claddingPattern: 'even', windowRelief: 0, windowPattern: 'even', glazingStyle: 'original',
   roofUse: 'plain', crownForm: 'blade', roofWind: 50, contextEcho: 0, roofGrowth: 62, roofRise: 57,
   towerSpiral: 0, towerSlump: 0, towerPlacement: 0, towerSpacing: 46, claddingField: 'grid', glazingField: 'grid', fieldScale: 40,
-  printAmount: 0, printCourse: 'floor', beadsPerFloor: 1, seamRotation: 0, seamStagger: 0 };
+  printAmount: 0, printScope: 'both', printCourse: 'floor', beadsPerFloor: 1, seamRotation: 0, seamStagger: 0 };
 export const networkPalettes = {
   maya: { label: 'Maya source colours', high: '#6879ad', moderate: '#adbfe4', low: '#fffefa' },
   plan: { label: 'Studio plan colours', high: '#ab465b', moderate: '#63559e', low: '#3c7f75' },

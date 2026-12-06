@@ -1,4 +1,4 @@
-import { beadOptions, beadsFor, bridgeLayouts, courtyardPrograms, entranceForms, facadeFields, networkColour, roofUses, crownForms, routeForms,
+import { beadOptions, beadsFor, bridgeLayouts, courtyardPrograms, entranceForms, facadeFields, networkColour, printScopes, roofUses, crownForms, routeForms,
   routeLandings, routePatterns, routeUses, tiers } from './connections.js';
 import { paintDeckPlan } from './connection-controls.js';
 import { climateAt, months } from './climate.js';
@@ -47,7 +47,7 @@ function annotationList(iteration, baseline, mode, model) {
     const placement = data.towerFit.placement;
     notes.push(['Parcel-shaped terraces and tower rotation', `${placement.separation.toFixed(1)} m between tower centres at a ${placement.bearing}° pair bearing. The pair turns around the fixed site centre while the terrace edges follow the surveyed cell.`]);
     notes.push(['Envelope fabrication study', `${facadeFields[p.claddingField]} cladding and ${facadeFields[p.glazingField].toLowerCase()} glazing continue onto the galleries. ${p.printAmount
-      ? `${beadOptions[beadsFor(p) === .5 ? '.5' : String(beadsFor(p))]} · print seam bearing ${p.seamRotation}° with ${p.seamStagger}% stagger.` : 'The cellular layouts are geometry studies for the skin and its joints.'}`]);
+      ? `${beadOptions[beadsFor(p) === .5 ? '.5' : String(beadsFor(p))]} on ${printScopes[p.printScope ?? 'both'].toLowerCase()}. Print seam bearing ${p.seamRotation}° with ${p.seamStagger}% stagger.` : 'The cellular layouts are geometry studies for the skin and its joints.'}`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
       `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);

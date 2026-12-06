@@ -7,7 +7,7 @@ import { routeDefaults, towerLinkDefaults } from '../connections.js';
 import { siteCells } from '../design/cells.js';
 import { districtRoutes } from '../design/district-routes.js';
 import { buildJunctionDeck, districtSurface } from '../design/deck-junctions.js';
-import { addCellField, printTowerBands } from '../design/envelope.js';
+import { addCellField, beadPanel, beadSurface } from '../design/envelope.js';
 import { supportClears } from '../design/supports.js';
 import { inCell } from '../design/site.js';
 import { point } from '../design/geometry.js';
@@ -349,16 +349,42 @@ test('physical façade sizing merges tiny panes and the print study supports up 
   };
   assert.equal(glazing(.12, 100), 1);
   assert.ok(glazing(5, 100) > glazing(5, 0) * 2);
-  const ring = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
-  const body = { key: 'tower', rings: [0, 3.6, 7.2].map((y) => ring.map(([x, z]) => point(x, y, z))) };
+  const face = [point(0, 0, 0), point(0, 3.6, 0), point(2, 3.6, 0), point(2, 0, 0)];
   const elements = (beadsPerFloor) => {
-    const model = new Group();
-    printTowerBands(model, body, { ...presets.tower.defaults, printAmount: 90, beadsPerFloor }, [], () => true);
-    const count = model.getObjectByName('Rounded extruded clay beads').geometry.attributes.position.count;
-    disposeModel(model);
-    return count;
+    const profile = beadSurface(face, point(0, 0, -1), { ...presets.tower.defaults, printAmount: 90, beadsPerFloor },
+      { floor: 0, column: 8, count: 32 }, () => true);
+    for (let floorLine = 0; floorLine <= beadsPerFloor; floorLine += 1) {
+      near(profile.at(.5, floorLine / beadsPerFloor).z, 0);
+    }
+    assert.ok(profile.at(.5, .5 / beadsPerFloor).z < 0);
+    const faces = [];
+    beadPanel(profile, false, false, 0, (polygon) => faces.push(polygon));
+    assert.ok(faces.some((polygon) => polygon.some((q) => q.z < 0)));
+    return faces.length;
   };
   assert.ok(elements(10) > elements(1) * 4);
+});
+
+test('a tower can bead cladding and full-height glazing independently', () => {
+  const source = iteration('tower');
+  const params = { ...source.params, glazingStyle: 'full', glazingField: 'grid', claddingField: 'grid', beadsPerFloor: 1 };
+  function skin(treatment) {
+    const model = buildModel({ ...source, params: { ...params, ...treatment } });
+    const tower = model.getObjectByName('West blade tower');
+    const arrays = ['Flowing façade panels', 'Flush façade glazing'].map((name) => tower.getObjectByName(name).geometry.attributes.position.array);
+    disposeModel(model);
+    return arrays;
+  }
+  const [flatClay, flatGlass] = skin({ printAmount: 0 });
+  const [beadedClay, independentGlass] = skin({ printAmount: 90, printScope: 'cladding' });
+  const [independentClay, beadedGlass] = skin({ printAmount: 90, printScope: 'glazing' });
+  const [bothClay, bothGlass] = skin({ printAmount: 90, printScope: 'both' });
+  assert.deepEqual(independentGlass, flatGlass);
+  assert.deepEqual(independentClay, flatClay);
+  assert.notDeepEqual(beadedClay, flatClay);
+  assert.notDeepEqual(beadedGlass, flatGlass);
+  assert.deepEqual(bothClay, beadedClay);
+  assert.deepEqual(bothGlass, beadedGlass);
 });
 
 test('bearing clearance checks the span between the footing and attachment', () => {
