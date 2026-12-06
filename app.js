@@ -19,7 +19,7 @@ function presetDetails(iteration) {
 
 function makeIteration(preset, name, modelId) {
   return {
-    id: id(), preset, name, modelId, grounding: 'landform',
+    id: id(), preset, name, modelId, grounding: presets[preset]?.ground ?? 'landform',
     params: { approach: 20, passageWidth: 21, ...(preset === 'imported' ? importedDefaults : presets[preset].defaults) },
     view: initialView(),
   };
@@ -45,7 +45,15 @@ function initialState() {
 function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(workspaceKey));
-    if (saved?.concepts?.length && Array.isArray(saved.models)) return saved;
+    if (saved?.concepts?.length && Array.isArray(saved.models)) {
+      for (const building of saved.concepts) {
+        for (const iteration of building.iterations) {
+          const defaults = iteration.preset === 'imported' ? importedDefaults : presets[iteration.preset].defaults;
+          iteration.params = { approach: 20, passageWidth: 21, ...defaults, ...iteration.params };
+        }
+      }
+      return saved;
+    }
   } catch {
     // The workspace remains usable if browser storage is unavailable.
   }
@@ -145,6 +153,9 @@ function renderPresets() {
   for (const button of $('#presets').children) {
     button.setAttribute('aria-pressed', String(button.dataset.preset === shown.preset));
   }
+  const note = $('#preset-note');
+  note.textContent = presets[shown.preset]?.note ?? '';
+  note.hidden = !note.textContent;
   const imports = $('#model-presets');
   imports.replaceChildren();
   if (state.models.length) {
@@ -520,7 +531,7 @@ function usePreset(iteration, key, modelId) {
   iteration.preset = key;
   iteration.modelId = modelId;
   iteration.params = { approach: 20, passageWidth: 21, ...definition.defaults };
-  iteration.grounding = 'landform';
+  iteration.grounding = presets[key]?.ground ?? 'landform';
   renderPresets();
   renderParameters();
   queue(iteration, true);

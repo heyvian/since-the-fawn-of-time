@@ -1,6 +1,6 @@
 # Fawn of Time
 
-A browser-based parametric studio for early architectural massing. Build a concept from a stadium/arena, casino, residential tower, or imported mesh. Generate and compare independent iterations, link their camera angles, and tune proportions, form fluidity, and how the form meets the site.
+A browser-based parametric studio for early architectural massing. Build a concept from a stadium/arena, cultural centre and casino, mixed-use high-rise, or imported mesh. Generate and compare independent iterations, link their camera angles, and tune proportions, form fluidity, and how the form meets the site.
 
 ## Use the studio
 
@@ -11,7 +11,7 @@ A browser-based parametric studio for early architectural massing. Build a conce
 
 The through-passage ground connection is informed by the public routes and lifted podiums in [Mega Fawna’s Studio III](https://fawnlchan-hue.github.io/studio-III-thoughts/). Its arena OBJ can be loaded directly from the source site with **Import reference → Load Studio III arena**. The browser keeps a local copy once it has loaded.
 
-The default arena, casino, and tower definitions are in `models.js`. They are preliminary form studies. They can be revised as architectural references and source models become available.
+The three generated presets are based on the Studio III semiology study. The arena applies **Threshold / Carve** through multiple concourse entrances and controllable facade porosity. The cultural centre and casino apply **Encounter / Extend** with distinct volumes, an upper promenade, and a lower interior link over the public route. The mixed-use high-rise applies **Adaptation / Flow** with twin tapering towers, a courtyard podium, and elevated paths at different levels. Preset definitions are in `models.js`.
 
 ## Local development
 

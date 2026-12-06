@@ -1,9 +1,21 @@
 import * as T from './vendor/three.js';
 
 export const presets = {
-  arena: { name: 'Stadium / Arena', caption: 'Open bowl · sweeping canopy', study: 'Arena study', icon: 'arena', defaults: { width: 132, depth: 106, height: 28, gesture: 54, fluidity: 77, ground: 30 } },
-  casino: { name: 'Casino', caption: 'Terraced volumes · folded base', study: 'Casino study', icon: 'casino', defaults: { width: 105, depth: 68, height: 37, gesture: 72, fluidity: 58, ground: 44 } },
-  tower: { name: 'Residential Tower', caption: 'Sculpted shaft · lifted lobby', study: 'Residential study', icon: 'tower', defaults: { width: 38, depth: 34, height: 126, gesture: 47, fluidity: 88, ground: 58 } },
+  arena: {
+    name: 'Stadium / Arena', caption: 'Threshold / Carve', icon: 'arena', ground: 'cut',
+    note: 'Carved entries open the concourse between the approach and the bowl.',
+    defaults: { width: 132, depth: 106, height: 28, gesture: 54, aperture: 56, fluidity: 77, ground: 30 },
+  },
+  casino: {
+    name: 'Cultural Centre / Casino', caption: 'Encounter / Extend', icon: 'casino', ground: 'through',
+    note: 'An upper promenade and a lower link join the two venues above a public walk.',
+    defaults: { width: 124, depth: 68, height: 37, gesture: 72, fluidity: 58, ground: 44 },
+  },
+  tower: {
+    name: 'Mixed-Use High-Rise', caption: 'Adaptation / Flow', icon: 'tower', ground: 'landform',
+    note: 'Twin towers rise from a layered podium. Elevated paths reach its public terraces.',
+    defaults: { width: 82, depth: 46, height: 122, gesture: 62, fluidity: 88, ground: 58 },
+  },
 };
 
 export const importedDefaults = { width: 100, depth: 100, height: 100, gesture: 0, ground: 24 };
@@ -11,14 +23,15 @@ export const parameterSpecs = {
   arena: [
     ['width', 'Overall width', 70, 210, 'm'], ['depth', 'Bowl depth', 55, 160, 'm'],
     ['height', 'Canopy height', 14, 64, 'm'], ['gesture', 'Roof sweep', 0, 100, '%'],
+    ['aperture', 'Entry porosity', 0, 100, '%'],
   ],
   casino: [
     ['width', 'Overall width', 55, 180, 'm'], ['depth', 'Podium depth', 40, 125, 'm'],
-    ['height', 'Overall height', 16, 78, 'm'], ['gesture', 'Terrace offset', 0, 100, '%'],
+    ['height', 'Overall height', 16, 78, 'm'], ['gesture', 'Bridge extension', 0, 100, '%'],
   ],
   tower: [
-    ['width', 'Overall width', 23, 80, 'm'], ['depth', 'Floor plate depth', 20, 68, 'm'],
-    ['height', 'Overall height', 55, 240, 'm'], ['gesture', 'Tower twist', 0, 100, '°'],
+    ['width', 'Overall width', 36, 132, 'm'], ['depth', 'Podium depth', 24, 88, 'm'],
+    ['height', 'Overall height', 55, 240, 'm'], ['gesture', 'Podium-to-tower flow', 0, 100, '%'],
   ],
   imported: [
     ['width', 'Width scale', 35, 200, '%'], ['depth', 'Depth scale', 35, 200, '%'],
@@ -250,8 +263,44 @@ function stadium(root, p, base) {
     const y = .05 + i * .049;
     loft(seating, [ring(scale, y), ring(scale + .035, y), ring(scale + .035, y + .039)], i % 2 ? 'clay' : 'shade', 'Seating tier');
   }
-  loft(glazing, [ring(.81, .02), ring(.89, .17), ring(.96, .57)], 'glass', 'Concourse facade');
-  loft(glazing, [ring(.80, .075), ring(.89, .15), ring(.90, .21)], 'clay', 'Podium belt');
+  const portals = group(envelope, 'Entrance thresholds');
+  const openness = (p.aperture ?? presets.arena.defaults.aperture) / 100;
+  const directions = [.35, 2.32, 4.38];
+  const distance = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const gap = .10 + openness * .37;
+  const isOpening = (index) => directions.some((angle) => distance((index + .5) * tau / count, angle) < gap);
+  const innerFacade = ring(.81, .02);
+  const midFacade = ring(.89, .17);
+  const outerFacade = ring(.96, .57);
+  for (let index = 0; index < count; index += 1) {
+    if (isOpening(index)) continue;
+    const next = (index + 1) % count;
+    const profile = (indices) => indices.flatMap((i) => [innerFacade[i], midFacade[i], outerFacade[i]]);
+    const profilePoints = profile([index, next]);
+    const facade = new T.BufferGeometry();
+    facade.setAttribute('position', new T.Float32BufferAttribute(profilePoints.flatMap((point) => point.toArray()), 3));
+    facade.setIndex([0, 1, 3, 3, 1, 4, 1, 2, 4, 4, 2, 5]);
+    facade.computeVertexNormals();
+    mesh(glazing, facade, 'glass', 'Concourse bay');
+  }
+  for (const angle of directions) {
+    const axis = new T.Vector3(Math.cos(angle) * p.width * .45, 0, Math.sin(angle) * p.depth * .45);
+    const inside = axis.clone().multiplyScalar(.76);
+    const outside = axis.clone().multiplyScalar(1.28);
+    inside.y = base + .20;
+    outside.y = -.52;
+    const center = inside.clone().lerp(outside, .5);
+    const ramp = box(portals, center.x, center.y, center.z, Math.min(p.width, p.depth) * (.08 + openness * .08),
+      .65, inside.distanceTo(outside), 'path', 'Carved entry approach');
+    ramp.lookAt(outside);
+    const side = new T.Vector3(axis.z, 0, -axis.x).normalize();
+    const span = Math.min(p.width, p.depth) * (.045 + openness * .062);
+    const high = axis.clone().multiplyScalar(1.03).setY(base + h * .5);
+    const arch = [outside.clone().addScaledVector(side, -span), high,
+      outside.clone().addScaledVector(side, span)];
+    beam(portals, arch[0], arch[1], p.width * .009, 'clay', 'Splayed entrance frame');
+    beam(portals, arch[1], arch[2], p.width * .009, 'clay', 'Splayed entrance frame');
+  }
   const wave = sweep * h * .19;
   const opening = .43 + sweep * .18;
   const lowerEdge = ring(.982, .59, { lift: wave * .62 });
@@ -266,80 +315,143 @@ function stadium(root, p, base) {
     const width = p.width * .0055;
     beam(ribs, crest[i], topEdge[i], width, 'shade', 'Roof seam');
     beam(ribs, crest[i], innerEdge[i], width * .84, 'shade', 'Roof seam');
-    beam(ribs, facadeBase[(i + step) % count], lowerEdge[i], width * 1.65, 'edge', 'Facade rib');
+    if (!isOpening(i)) beam(ribs, facadeBase[(i + step) % count], lowerEdge[i], width * 1.65, 'edge', 'Facade rib');
   }
 }
 
 function casino(root, p, base) {
-  const podium = group(root, 'Casino');
-  const terraces = group(podium, 'Terrace ribbons');
-  const facade = group(podium, 'Glazed envelope');
-  const roof = group(root, 'Roof');
-  const fins = group(facade, 'Facade fins');
+  const envelope = group(root, 'Cultural centre and casino');
+  const links = group(root, 'Encounter bridges');
   const fluidity = p.fluidity / 100;
-  const offset = p.gesture / 100;
-  const count = fluidity < .34 ? 12 : fluidity < .62 ? 32 : 56;
+  const reach = p.gesture / 100;
+  const count = fluidity < .34 ? 12 : fluidity < .62 ? 28 : 52;
   const h = Math.max(6, p.height - base);
-  const profile = (tier, scale, y, lift) => outline(count, p.width * .5 * scale, p.depth * .5 * scale,
-    base + h * y, {
-      ox: p.width * tier * offset * .075, oz: -p.depth * tier * offset * .072,
-      fluidity, wave: .18 + offset * .13, twist: tier * offset * -.22, lift: h * lift,
+
+  function venue(name, side, height, tiers) {
+    const body = group(envelope, name);
+    const terraces = group(body, 'Folded envelopes');
+    const windows = group(body, 'Glazing and fins');
+    const crown = group(body, 'Roof');
+    const cx = side * p.width * (.24 + reach * .05);
+    const cz = -side * p.depth * .12;
+    const radius = p.width * (side < 0 ? .235 : .204);
+    const depth = p.depth * (side < 0 ? .39 : .33);
+    const profile = (tier, scale, y, lift) => outline(count, radius * scale, depth * scale, base + height * y, {
+      ox: cx + side * tier * p.width * reach * .019, oz: cz - tier * p.depth * .026,
+      fluidity, wave: .16 + reach * .13, twist: tier * reach * side * -.17, lift: height * lift,
     });
-  for (let tier = 0; tier < 4; tier += 1) {
-    const scale = 1 - tier * .145;
-    const y = tier * .235;
-    const lower = profile(tier, scale * .89, y + .035, .04);
-    const upper = profile(tier, scale * .91, y + .185, .045);
-    const edge = profile(tier, scale, y + .225, .073 * offset);
-    loft(facade, [lower, upper], 'glass', 'Glazing ribbon');
-    loft(terraces, [profile(tier, scale, y, .04), lower], 'clay', 'Terrace parapet');
-    loft(terraces, [upper, edge], tier % 2 ? 'clay' : 'edge', 'Folded terrace fascia', true);
-    const step = count > 30 ? 2 : 1;
-    for (let i = 0; i < count; i += step) {
-      beam(fins, lower[i], upper[(i + 1) % count], p.width * .005, 'shade', 'Splayed fin');
+    for (let i = 0; i < tiers; i += 1) {
+      const scale = 1 - i * .11;
+      const t = i / tiers;
+      const step = 1 / tiers;
+      const windowLow = profile(i, .91 * scale, t + .18 * step, .05);
+      const windowHigh = profile(i, .76 * scale, t + .67 * step, .073);
+      const band = profile(i, scale, t + .93 * step, .069);
+      const soffit = profile(i, .83 * scale, t + .70 * step, .066);
+      loft(terraces, [profile(i, .89 * scale, t, .034), profile(i, scale, t + .13 * step, .043), windowLow], 'clay', 'Sloped plinth');
+      loft(windows, [windowLow, windowHigh], 'glass', 'Recessed windows');
+      loft(terraces, [windowHigh, soffit, band], 'edge', 'Folded terrace ribbon');
+      if (i === tiers - 1) {
+        loft(crown, [band, profile(i, scale * .80, .996, .075), profile(i, scale * .44, .985, .043)], 'edge', 'Open roof rim');
+        loft(crown, [profile(i, scale * .44, .985, .043), profile(i, scale * .42, .91, .036)], 'shade', 'Roof court wall');
+        loft(crown, [profile(i, scale * .44, .90, .028), profile(i, scale * .44, .91, .028)], 'path', 'Roof court', true);
+      }
+      for (let j = 0; j < count; j += count > 28 ? 2 : 1) {
+        beam(windows, windowLow[j], windowHigh[(j + 1) % count], p.width * .003, 'shade', 'Splayed fin');
+      }
     }
+    return { x: cx, z: cz, height, radius };
   }
-  const rim = profile(3, .56, .935, .064 * offset);
-  loft(roof, [rim, profile(3, .41, .95, .068 * offset), profile(3, .24, .97, .04)], 'edge', 'Crown');
-  loft(roof, [profile(3, .35, .943, .04), profile(3, .30, .98, .037)], 'shade', 'Roof lantern', true);
+
+  const hall = venue('Cultural centre', -1, h, 3);
+  const casino = venue('Casino', 1, h * (.44 + .18 * reach), 2);
+  const origin = (venue, offset, level) => new T.Vector3(venue.x + offset, base + venue.height * level, venue.z);
+  const upper = group(links, 'Upper public promenade');
+  const lower = group(links, 'Lower interior link');
+  ribbonLink(upper, origin(hall, hall.radius * .54, .66), origin(casino, -casino.radius * .25, .96),
+    p.depth * (.102 + .088 * reach), p.depth * .14 * reach, 'Roof-to-roof connection', fluidity);
+  ribbonLink(lower, origin(hall, hall.radius * .77, .32), origin(casino, -casino.radius * .76, .38),
+    p.depth * (.063 + .04 * reach), -p.depth * .034, 'Interior link', fluidity);
+}
+
+function ribbonLink(parent, start, end, width, bend, name, fluidity = 1) {
+  const side = new T.Vector3(start.z - end.z, 0, end.x - start.x).normalize();
+  const profiles = [];
+  const count = fluidity < .4 ? 5 : 15;
+  for (let n = 0; n <= count; n += 1) {
+    const t = n / count;
+    const center = start.clone().lerp(end, t).addScaledVector(side, bend * Math.sin(Math.PI * t));
+    const half = width * (.48 + .19 * Math.sin(Math.PI * t));
+    const left = center.clone().addScaledVector(side, half);
+    const right = center.clone().addScaledVector(side, -half);
+    const underside = Math.max(.65, width * .125);
+    profiles.push([left, right, right.clone().setY(right.y - underside), left.clone().setY(left.y - underside)]);
+  }
+  return loft(parent, profiles, 'path', name, true);
 }
 
 function tower(root, p, base) {
-  const shaft = group(root, 'Tower');
-  const slabs = group(shaft, 'Floor plates');
-  const skin = group(shaft, 'Glazed envelope');
-  const fins = group(shaft, 'Rising fins');
-  const crown = group(root, 'Crown');
+  const podium = group(root, 'Public podium');
+  const terraces = group(podium, 'Courtyard terraces');
+  const circulation = group(podium, 'Elevated pathways');
+  const shafts = group(root, 'Twin towers');
   const fluidity = p.fluidity / 100;
-  const twist = p.gesture * Math.PI / 180;
-  const count = fluidity < .33 ? 12 : fluidity < .6 ? 24 : 40;
-  const floorCount = Math.max(13, Math.round((p.height - base) / 3.7));
+  const flow = p.gesture / 100;
+  const count = fluidity < .34 ? 12 : fluidity < .62 ? 24 : 40;
   const h = p.height - base;
-  const profile = (t, scale, height = 0) => {
-    const ra = (1 - .24 * t) * (1 - .17 * Math.sin(Math.PI * t) + .10 * Math.sin(2 * Math.PI * t + .4));
-    return outline(count, p.width * .5 * ra * scale, p.depth * .5 * (ra + .06 * Math.sin(t * tau)) * scale,
-      base + t * h + height, {
-        twist: t * twist, fluidity, wave: .14,
-        ox: p.width * Math.sin(t * Math.PI * 1.25) * .21,
-        oz: p.depth * (t * .28 - .12 * Math.sin(t * Math.PI)),
-        lift: 1.1 * fluidity * Math.sin(t * Math.PI),
-      });
-  };
-  const glazing = [];
-  for (let f = 0; f <= floorCount; f += 1) {
-    const t = f / floorCount;
-    glazing.push(profile(t, .89));
-    if (f < floorCount) loft(slabs, [profile(t, 1), profile(t, .99, .48)], 'edge', 'Balcony slab', true);
+  const scale = Math.min(p.width, p.depth);
+  const plinth = scale * (.16 + flow * .14);
+  const profile = (size, y) => outline(count, p.width * .54 * size, p.depth * .51 * size, base + y,
+    { fluidity, wave: .16, twist: .14, lift: plinth * .15 });
+  const courts = group(podium, 'Courtyard');
+  loft(courts, [profile(.65, 0), profile(.65, .75)], 'green', 'Public court', true);
+  for (let level = 0; level < 3; level += 1) {
+    const shrink = 1 - level * .078;
+    const height = plinth * (level + 1) / 3;
+    const outer = profile(shrink, height);
+    const inner = profile(.54 + level * .038, height);
+    const wall = profile(shrink * .94, height - plinth * .25);
+    const soffit = profile(.55 + level * .037, height - plinth * .19);
+    loft(terraces, [wall, outer, inner, soffit, wall], level % 2 ? 'clay' : 'edge', 'Layered public terrace');
   }
-  loft(skin, glazing, 'glass', 'Continuous glazing');
-  for (let j = 0; j < count; j += 2) {
-    for (let f = 0; f < floorCount; f += 3) {
-      const end = Math.min(f + 3, floorCount);
-      beam(fins, glazing[f][j], glazing[end][j], p.width * .017, 'shade', 'Helical mullion');
+  const reach = p.width * (.63 + flow * .12);
+  ribbonLink(circulation, new T.Vector3(-reach, base + plinth * .55, p.depth * .22),
+    new T.Vector3(-p.width * .27, base + plinth * .66, p.depth * .17), scale * .12, scale * flow * .17, 'Lower terrace arrival', fluidity);
+  ribbonLink(circulation, new T.Vector3(reach, base + plinth * .95, -p.depth * .27),
+    new T.Vector3(p.width * .22, base + plinth, -p.depth * .13), scale * .115, -scale * .12, 'Upper podium arrival', fluidity);
+
+  for (const side of [-1, 1]) {
+    const shaft = group(shafts, side < 0 ? 'West tower' : 'East tower');
+    const slabs = group(shaft, 'Floor plates');
+    const skin = group(shaft, 'Glazed envelope');
+    const ribs = group(shaft, 'Continuous ribs');
+    const top = group(shaft, 'Crown');
+    const high = side > 0 ? h : h * (.65 + .12 * flow);
+    const floors = Math.max(12, Math.round((high - plinth * .36) / 3.9));
+    const pillar = (t, scale, offset = 0) => {
+      const sail = (1 - .38 * t) + (1 - t) ** 3 * (.18 + .6 * flow);
+      const lean = side * (p.width * .26 + flow * p.width * (.16 * Math.sin(t * Math.PI * .5) - .10 * (1 - t) ** 3));
+      return outline(count, p.width * .143 * sail * scale, p.depth * .31 * sail * scale,
+        base + plinth * .36 + (high - plinth * .36) * t + offset, {
+          fluidity, wave: .12, ox: lean, oz: side * p.depth * (.10 + .14 * t),
+          twist: side * (.12 + .29 * flow * t), lift: (1 - .54 * t) * flow * .94 + t ** 3 * high * .026,
+        });
+    };
+    const facade = [];
+    for (let f = 0; f <= floors; f += 1) {
+      const t = f / floors;
+      facade.push(pillar(t, .9));
+      if (f < floors) loft(slabs, [pillar(t, 1), pillar(t, .99, .38)], 'edge', 'Balcony slab', true);
     }
+    loft(skin, facade, 'glass', 'Continuous glazing');
+    for (let j = 0; j < count; j += count > 24 ? 4 : 2) {
+      for (let f = 0; f < floors; f += 4) {
+        const end = Math.min(f + 4, floors);
+        beam(ribs, facade[f][j], facade[end][j], p.width * .006, 'shade', 'Rising mullion');
+      }
+    }
+    loft(top, [pillar(1 - 1 / floors, .88), pillar(1, 1.02), pillar(1, .76, .8)], 'clay', 'Sloping crown', true);
   }
-  const final = 1 - Math.min(2, floorCount) / floorCount;
-  loft(crown, [profile(final, .83), profile(1, .99), profile(1, .74, Math.min(h * .025, 2.6))], 'clay', 'Folded roof', true);
 }
 
 export function measure(object) {
