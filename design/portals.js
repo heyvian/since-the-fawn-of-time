@@ -39,6 +39,16 @@ export function portalSpan(portal, columnIndex) {
   return b - a > 1e-6 ? [a, b] : null;
 }
 
+export function portalFraction(portal, columnIndex) {
+  const count = portal.row.length;
+  const index = columnIndex + Math.round((portal.column - columnIndex) / count) * count;
+  return (index - portal.lo) / (portal.hi - portal.lo);
+}
+
+export function portalHeadAt(portal, t) {
+  return portal.head - (portal.archRise ?? 0) * (2 * t - 1) ** 2;
+}
+
 export function portalBreaks(portal, reverse = false) {
   const breaks = [];
   for (let i = Math.floor(portal.lo) + 1; i < portal.hi; i += 1) {

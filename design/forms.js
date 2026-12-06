@@ -1,9 +1,9 @@
 import { BufferGeometry, Float32BufferAttribute } from '../vendor/three.js';
 import { towerLinkDefaults } from '../connections.js';
 import { languages } from './precedents.js';
-import { buildGallery, fitGallery, galleryOpeningWidth } from './bridges.js';
+import { buildGallery, fitGallery, fitGalleryVault, galleryOpeningWidth } from './bridges.js';
 import { area, atHeight, beam, box, buffer, center, clamp, closedShell, deck, group, horizontalDistance, lateral, mesh, mix, point, shellBearing, skin, smooth, solid, tangent, tau } from './geometry.js';
-import { fitPortal, portalBreaks, portalPoint, portalSpan } from './portals.js';
+import { fitPortal, portalBreaks, portalFraction, portalHeadAt, portalPoint, portalSpan } from './portals.js';
 import { hull, inside, makeLanding } from './routes.js';
 import { arenaSection, bladeRing, terraceRing, venueSection } from './studio-profiles.js';
 import { fitTowerPlacement, growRoofShoulders, leanTowers, parcelTerrace, podiumOpening, renderCourtyard, renderRoof } from './tower-public.js';
@@ -132,6 +132,7 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
     const next = layers[floor + 1];
     const entries = apertures.filter((door) => Math.abs(door.point.y - row[0].y) < .14);
     const openings = entries.flatMap(({ portal }) => portal ? [portal] : []);
+    const vaults = apertures.flatMap(({ portal }) => portal?.archRise && (portal.row === row || portal.row === next) ? [portal] : []);
     const bays = Array.from({ length: count }, (_, j) => {
       const k = (j + 1) % count;
       const mid = row[j].clone().lerp(row[k], .5);
@@ -142,7 +143,7 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
         centers[floor + 1].clone().lerp(next[k], factor), centers[floor].clone().lerp(row[k], factor)];
       const cuts = openings.flatMap((portal) => {
         const span = portalSpan(portal, j);
-        return span ? [{ span, head: portal.head / body.pitch }] : [];
+        return span ? [{ span, portal }] : [];
       });
       const normal = point(row[k].z - row[j].z, 0, row[j].x - row[k].x).normalize();
       return { cleared, cuts, quad, cladding, normal, printed: !cleared && !cuts.length && printApplies(p, cladding) };
@@ -153,14 +154,22 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
       if (cleared) continue;
       if (cuts.length) {
         const [a, b, c, d] = quad;
-        const stops = [...new Set([0, ...cuts.flatMap(({ span }) => span), 1])].sort((x, y) => x - y);
+        const split = cuts.flatMap(({ span, portal }) => [
+          ...span,
+          ...(portal.headStations ?? []).map((t) => (t - portalFraction(portal, j)) * (portal.hi - portal.lo))
+            .filter((u) => u > span[0] + 1e-7 && u < span[1] - 1e-7),
+        ]);
+        const stops = [0, 1, ...split].sort((x, y) => x - y)
+          .filter((value, i, sorted) => i === 0 || value - sorted[i - 1] > 1e-7);
         for (let i = 1; i < stops.length; i += 1) {
           const lo = stops[i - 1], hi = stops[i];
           const mid = (lo + hi) * .5;
-          const head = Math.max(0, ...cuts.filter(({ span }) => mid > span[0] && mid < span[1]).map((cut) => cut.head));
+          const through = cuts.filter(({ span }) => mid > span[0] && mid < span[1]);
+          const head = (u) => Math.max(0, ...through.map(({ portal }) => portalHeadAt(portal, portalFraction(portal, j + u)))) / body.pitch;
           const low = a.clone().lerp(d, lo), high = a.clone().lerp(d, hi);
           const topLow = b.clone().lerp(c, lo), topHigh = b.clone().lerp(c, hi);
-          add([low.lerp(topLow, head), topLow, topHigh, high.lerp(topHigh, head)], cladding ? 0 : 1);
+          const spandrel = through.some(({ portal }) => portal.archRise);
+          add([low.lerp(topLow, head(lo)), topLow, topHigh, high.lerp(topHigh, head(hi))], cladding || spandrel ? 0 : 1);
         }
         continue;
       }
@@ -185,7 +194,17 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
       for (let k = 0; k < pieces; k += 1) {
         const panelQuad = pieces === 1 ? quad : [[k, 0], [k, 1], [k + 1, 1], [k + 1, 0]]
           .map(([u, v]) => envelopeCell(quad, u / pieces, v));
-        const profile = printed ? beadSurface(panelQuad, normal, p, { floor, column: j + k * columns, count, columns,
+        const column = j + k * columns;
+        const fade = vaults.length ? (u, v) => {
+          const station = column + u * columns;
+          return Math.min(...vaults.map((portal) => {
+            const t = portalFraction(portal, station);
+            const side = Math.max(0, -t, t - 1) * (portal.hi - portal.lo);
+            const under = portal.row === next ? smooth(clamp((1 - v) / .33, 0, 1)) : 0;
+            return Math.max(under, smooth(clamp(side / 1.25, 0, 1)));
+          }));
+        } : undefined;
+        const profile = printed ? beadSurface(panelQuad, normal, p, { floor, column, count, columns, fade,
           coreAt: (v) => centers[floor].clone().lerp(centers[floor + 1], v) }, ctx.envelopeAllowance) : undefined;
         const panel = shapedPanel(panelQuad, normal, floor, j, cladding, t, profile);
         if (profile) {
@@ -351,7 +370,7 @@ function towerPlan(p, ctx) {
     .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
   function bridge(floor, settings, type) {
     const arrangement = type === 'sky' ? { ...settings, phase: bridges.length % 2 ? -1 : 1 } : settings;
-    const gallery = fitGallery(pair[0].rings[floor], pair[1].rings[floor], arrangement);
+    const gallery = fitGallery(pair[0].rings[floor], pair[1].rings[floor], arrangement, true);
     if (!gallery) return;
     gallery.start.owner = 'west';
     gallery.end.owner = 'east';
@@ -360,6 +379,7 @@ function towerPlan(p, ctx) {
       entry.gallery = true;
       entry.portal = fitPortal(pair[i], entry, floor, entry.width);
     }
+    fitGalleryVault(gallery, ctx.shell);
     bridges.push({ gallery, floor, settings, type });
   }
   for (const floor of levels) {

@@ -141,6 +141,32 @@ test('all tower gallery forms have a closed skin and a glazed weather door at th
   }
 });
 
+test('crossed gallery vaults meet the curved façade cut at each end', () => {
+  const source = iteration('tower');
+  Object.assign(source.params, { width: 119, depth: 86, towerPlacement: 73, towerSpacing: 95, towerLean: 10,
+    towerSpiral: -28, printAmount: 42, printScope: 'cladding', claddingField: 'warped', glazingField: 'branching' });
+  Object.assign(source.connections.sky, { layout: 'cross', count: 3, width: 4.8, spacing: 24, perimeter: 90 });
+  const model = buildModel(source);
+  const links = model.getObjectByName('Curved inter-tower connections');
+  const spans = model.userData.towerFit.spans.filter(({ type }) => type === 'sky');
+  assert.equal(spans.length, 3);
+  const vertices = ({ geometry: { attributes: { position } } }) => Array.from({ length: position.count },
+    (_, i) => [position.getX(i), position.getY(i), position.getZ(i)]);
+  const key = (point) => point.map((n) => Math.round(n * 10000)).join(',');
+  const shells = ['West blade tower', 'East blade tower'].map((name) => new Set(
+    vertices(model.getObjectByName(name).getObjectByName('Flowing façade panels')).map(key)));
+  for (const [i, { elevation }] of spans.entries()) {
+    const roof = vertices(links.children[i].getObjectByName('Closed gallery enclosure'))
+      .filter(([, y]) => y - elevation > 2 && y - elevation < 3.01);
+    for (const shell of shells) {
+      const shared = roof.filter((point) => shell.has(key(point))).map(([, y]) => y);
+      assert.ok(shared.length >= 9, 'the vaulted roof and tower should share the opening edge');
+      assert.ok(Math.max(...shared) - Math.min(...shared) > .2, 'the shared edge should follow the arch');
+    }
+  }
+  disposeModel(model);
+});
+
 test('the casino ground branch reaches the separate stair and lift and scenario changes the exhibition', () => {
   const source = iteration('casino');
   const exhibition = buildModel(source);

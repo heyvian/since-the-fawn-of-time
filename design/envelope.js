@@ -155,8 +155,9 @@ export function beadSurface(quad, normal, p, { floor, column, columns = 1, count
     const seam = startSeam(p, course);
     const distance = Math.abs(((polar - seam + 1.5) % 1) - .5);
     const groove = 1 - .28 * (1 - smooth(clamp(distance / .014, 0, 1)));
-    const extent = peak * Math.sqrt(Math.max(0, 1 - arc * arc)) * groove * (fade ? fade(u) : 1);
-    const lift = p.printAmount ? extent + clamp(relief, -.26, Math.min(.22, peak * .21)) * Math.sqrt(Math.max(0, 1 - arc * arc)) : relief;
+    const curve = Math.sqrt(Math.max(0, 1 - arc * arc));
+    const lift = p.printAmount
+      ? (peak * groove + clamp(relief, -.26, Math.min(.22, peak * .21))) * curve * (fade ? fade(u, v) : 1) : relief;
     if (Math.abs(lift) < 1e-9) return q;
     const outside = q.clone().addScaledVector(direction, lift);
     if (lift < 0 || allows(outside)) return outside;

@@ -51,7 +51,7 @@ function annotationList(iteration, baseline, mode, model) {
       ? `${beadOptions[beadsFor(p) === .5 ? '.5' : String(beadsFor(p))]} on ${printScopes[p.printScope ?? 'both'].toLowerCase()}. Print seam bearing ${p.seamRotation}° with ${p.seamStagger}% stagger.` : 'The cellular layouts are geometry studies for the skin and its joints.'}`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
-      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
+      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. Solid shell returns seat the vault at the façade openings. The deck meets both landings at floor level.${span.type === 'roof' ? ' An arched glazed door closes the terrace end.' : ''}`]);
     if (data.towerFit.roofRequested && !spans.some(({ type }) => type === 'roof')) notes.push(['Roof transfer', 'No shared-level gallery with clear bearings fit at the shorter roof.']);
     const used = data.sitePlan.courtyard?.use;
     if (used) notes.push(['Seasonal courtyard', `${courtyardPrograms[used]} in ${months[iteration.climate.month]}. The occupied courtyard and public route have separate footprints.`]);
