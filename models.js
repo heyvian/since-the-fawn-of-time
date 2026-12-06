@@ -227,10 +227,13 @@ function groundConnection(root, p, style, typology) {
   const rx = w * apron * .52;
   const rz = d * apron * .55;
   const platform = Math.min(w, d) * (style === 'lift' ? .03 + strength * .15 : .012 + strength * .042);
-  const outer = (scale, y) => outline(56, rx * scale, rz * scale, y, { wave: .13, fluidity: .8, twist: -.14 });
+  const registration = surveyFor(typology);
+  const cell = registration?.polygon.map(([x, z]) => new T.Vector3(x, 0, z).applyAxisAngle(new T.Vector3(0, 1, 0), registration.angle));
+  const outer = (scale, y) => cell
+    ? cell.map((q) => q.clone().multiplyScalar(Math.min(.974, scale * .94)).setY(y))
+    : outline(56, rx * scale, rz * scale, y, { wave: .13, fluidity: .8, twist: -.14 });
   const siteWidth = w * (tower ? 2.12 : 1.35);
   const siteDepth = d * (tower ? 2.18 : 1.40);
-  const registration = surveyFor(typology);
   if (registration) {
     const axis = new T.Vector3(0, 1, 0);
     const points = registration.polygon.map(([x, z]) => new T.Vector3(x * .979, 0, z * .979).applyAxisAngle(axis, registration.angle));
@@ -269,7 +272,7 @@ function groundConnection(root, p, style, typology) {
     const next = (index + 1) / steps;
     const scale = 1 - fraction * .23;
     const upper = steps === 1 ? .73 : scale - .038;
-    const smooth = outline(56, rx * upper, rz * upper, platform * next, {
+    const smooth = cell ? outer(upper, platform * next) : outline(56, rx * upper, rz * upper, platform * next, {
       wave: .16, ox: -w * .038 * next, oz: d * .024 * next, fluidity: .78, lift: steps === 1 ? platform * .4 : 0,
     });
     loft(circulation, [outer(scale, platform * fraction - .45), smooth], index % 2 ? 'clay' : 'path', 'Approach terrace', true);
