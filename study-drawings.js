@@ -28,8 +28,8 @@ function annotationList(iteration, baseline, mode, model) {
   }
   if (data.towerFit) {
     const { pitch, podiumLevels, floors, requested, spans } = data.towerFit;
-    notes.push(['Public address and stable frame',
-      `Public terrace at level ${podiumLevels}. ${p.rooms} independent bays share the covered walk. Towers use ${pitch.toFixed(1)} m floor-to-floor and ${floors.join(' / ')} levels. The residential door remains separate.`]);
+    notes.push(['Adaptation / Flow · Studio III sheets 5 and 17',
+      `Blades flare inward to the layered podium. Upper paths meet the public ring and amenity terrace at floor level. The lower route reaches the separate residential entrance. Public terrace at level ${podiumLevels}; tower floor-to-floor ${pitch.toFixed(1)} m and ${floors.join(' / ')} levels.`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
       `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
@@ -37,12 +37,12 @@ function annotationList(iteration, baseline, mode, model) {
     notes.push(['Seasonal courtyard', `${courtyardPrograms[iteration.courtyard.use]} beside the public walk. The courtyard and public route have separate footprints.`]);
   }
   if (data.casinoFit) {
-    notes.push(['Exhibition landing', `Public installation, overlook, stair and lift share level 1 with the cultural foyer. The casino has a recessed controlled door with ${p.recess}% setback intent.`]);
+    notes.push(['Encounter / Extend · Studio III sheets 6 and 16', `The tall cultural rings open to an atrium beside the low casino bowl. The lower public passage stays open beneath the gallery and roof walk. The extension of the casino envelope meets the upper entrance.`]);
     for (const span of data.casinoFit.spans) notes.push([span.kind, `A ${span.width.toFixed(1)} m wide deck follows a curved ${span.openSpan.toFixed(1)} m crossing at a matched floor level.`]);
   }
   if (data.arenaFit) {
     const f = data.arenaFit;
-    notes.push(['Public passage and ticket threshold', `The ${p.passage} m requested public route stays outside the occupied bowl. Ticket doors are recessed beside the sheltered waiting terrace.`]);
+    notes.push(['Threshold / Carve · Studio III sheets 7 and 15', `The saddle follows the outer rim of the studio arena mesh. Perforated panels mark the carved entrances. The underpass runs beneath the outer lip, independently of the recessed ticket doors.`]);
     notes.push(['Seating and canopy', `${f.rows}/${f.requested} rows fit at ${f.pitch.toFixed(2)} m row depth. Approx. ${f.seats.toLocaleString()} places. The crest rises toward the public/event split.`]);
   }
   for (const result of data.buildMeasurements ?? []) {
@@ -52,7 +52,7 @@ function annotationList(iteration, baseline, mode, model) {
     const settings = iteration.routes[result.tier];
     const resultWidth = route.points.length ? ` ${route.width.toFixed(1)} m clear deck.` : '';
     notes.push([`${tiers[result.tier].label} route · ${route.program ?? route.label}`,
-      `${connection}. ${routeForms[settings.mode]}. ${routePatterns[settings.pattern]}.${resultWidth} ${summary}${result.failure ? ` ${result.failure}` : ''}`]);
+      `${connection}.${route.sourceJunction ? ' Paving transitions onto the surveyed deck.' : ''} ${routeForms[settings.mode]}. ${routePatterns[settings.pattern]}.${resultWidth} ${summary}${result.failure ? ` ${result.failure}` : ''}`]);
   }
   const values = iteration.climate;
   const weather = climateAt(values);

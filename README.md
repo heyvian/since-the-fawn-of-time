@@ -16,6 +16,8 @@ Fawn of Time is a browser-based parametric studio for three architectural propos
 
 ## Site and design references
 
+The presets follow the Studio III concept and massing sheets. The high-rise uses two chamfered blades rising from layered public rings (sheets 5 and 17). The cultural centre and casino use stacked profiles, an atrium, a lower public passage, a covered connection, and a separate roof walk (sheets 6 and 16). The arena uses the saddle rim measured from the studio OBJ, recessed entrances, and perforated bay screens (sheets 7 and 15). The approach paving meets the Maya deck geometry at its modelled grade. [Studio III source model](https://github.com/fawnlchan-hue/studio-III-thoughts/blob/main/data/arena.obj)
+
 The tower fits Parcel 015 (about 1,463 m²), the cultural centre and casino use adjacent Parcels 099 and 098 (about 1,420 m² and 2,043 m²), and the arena fits Parcel 108 (about 14,786 m²). The boundaries and grade are estimates from the Studio III site model. The route endpoints use fixed deck vertices. District distances follow the mesh network between the high-tier tie-ins. [Studio III source data](https://github.com/fawnlchan-hue/studio-III-thoughts/tree/main/data)
 
 The app uses the fit-first approach of Poly Nation. It fits footprints and elevation constraints before it builds components. Changes to massing therefore affect bridge bearings, floor openings and route clearance. The canopy, bridges, and structure remain concept geometry. Grades and overhead clearances are sampled design checks. [Poly Nation](https://github.com/heyvian/poly-nation)

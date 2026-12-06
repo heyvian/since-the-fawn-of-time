@@ -50,9 +50,11 @@ test('massing uses native cells, while rotated approaches keep metre-based netwo
       assert.equal(path.mode, 'built');
       assert.deepEqual(path.points[0], [survey.port[0], survey.port[2]]);
       assert.equal(path.profile[0], survey.port[1]);
+      assert.equal(path.sourceJunction.length, 2);
       if (path.endPort) {
         assert.deepEqual(path.points.at(-1), [survey.exit[0], survey.exit[2]]);
         assert.equal(path.profile.at(-1), survey.exit[1]);
+        assert.equal(path.outletJunction.length, 2);
       }
       assert.notDeepEqual(path.points, baseline.userData.sitePlan.paths[index].points);
     }
@@ -67,6 +69,12 @@ test('tower gallery decks use fitted bearings at shared floor elevations', () =>
   source.connections.roof.mode = 'shell';
   const model = buildModel(source);
   const fit = model.userData.towerFit;
+  const routes = model.userData.sitePlan.paths;
+  assert.equal(routes[0].landingOwner, 'podium');
+  assert.equal(routes[1].landingOwner, 'podium');
+  assert.equal(routes[2].program, 'Residential lobby');
+  assert.ok(Math.min(...routes[2].profile) < Math.min(routes[2].port[1], routes[2].endPort[1]) - 2);
+  assert.ok(model.getObjectByName('Continuous occupied podium ring'));
   const spans = fit.spans.filter(({ type }) => type === 'sky').sort((a, b) => a.floor - b.floor);
   assert.equal(spans.length, 3);
   for (const span of spans) {
@@ -85,6 +93,7 @@ test('all tower gallery forms have a closed skin and a glazed weather door at th
   for (const mode of ['rigid', 'shell', 'fabric', 'bubble']) {
     const source = iteration('tower');
     source.connections.sky.mode = mode;
+    source.connections.sky.count = 1;
     source.connections.roof.mode = mode;
     source.form = { rotation: mode === 'shell' ? 35 : 0 };
     const model = buildModel(source);
@@ -134,6 +143,9 @@ test('the casino ground branch reaches the separate stair and lift and scenario 
   assert.ok(exhibition.getObjectByName('Step-free lower landing'));
   assert.ok(exhibition.getObjectByName('Changing exhibition'));
   assert.ok(exhibition.getObjectByName('Separate controlled casino threshold'));
+  assert.ok(exhibition.getObjectByName('Open atrium floor slab'));
+  assert.ok(exhibition.getObjectByName('Continuous rooftop ribbon deck'));
+  assert.equal(exhibition.userData.casinoFit.spans.length, 2);
   const quiet = buildModel({ ...source, params: { ...source.params, scenario: 'quiet' } });
   assert.equal(quiet.getObjectByName('Changing exhibition'), undefined);
   assert.ok(quiet.getObjectByName('Public exhibition deck'));
@@ -167,6 +179,7 @@ test('an arena tunnel keeps both registered deck heights and carries a lining', 
   assert.equal(route.profile[0], deck.port[1]);
   assert.equal(route.profile.at(-1), deck.exit[1]);
   assert.ok(model.getObjectByName('Arched tunnel lining'));
+  assert.ok(model.getObjectByName('Perforated entry screen'));
   assert.ok(model.userData.arenaFit.seats > 0);
   disposeModel(model);
 });

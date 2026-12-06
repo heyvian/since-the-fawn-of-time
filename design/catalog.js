@@ -4,19 +4,19 @@ const originals = { fluidity: 78, ground: 32, lean: 57, twist: 52, lobe: 48, fla
 export const presets = {
   tower: {
     name: 'Mixed-Use High-Rise', caption: 'Adaptation / Flow', icon: 'tower', ground: 'landform',
-    note: 'The elevated public terrace stays open as its workshop and market bays change. The residential lobby has a separate address.',
+    note: 'Two chamfered blades rise from the layered public podium. Upper approaches join occupied terraces, and the lower route reaches the courtyard and separate residential address. Studio III sheets 5 and 17.',
     defaults: { ...originals, width: 82, depth: 60, height: 106, gesture: 56, towerPitch: 37, podiumLevels: 2,
       language: 'ribbon', scenario: 'market', sanctuary: 'sheltered', gap: 46, asymmetry: 46, rooms: 5, recess: 42 },
   },
   casino: {
     name: 'Cultural Centre / Casino', caption: 'Encounter / Extend', icon: 'casino', ground: 'through',
-    note: 'A public exhibition landing gives passersby a clear place to pause. The cultural foyer and the controlled casino entrance are separate choices.',
+    note: 'Stacked cultural rings face a low casino bowl across the lower public passage. An enclosed gallery and a separate roof walk extend the two envelopes. Studio III sheets 6 and 16.',
     defaults: { ...originals, width: 124, depth: 70, height: 31, gesture: 73, civicPitch: 42,
       language: 'porous', scenario: 'exhibition', sanctuary: 'sheltered', gap: 55, asymmetry: 70, overlook: 62, recess: 53 },
   },
   arena: {
     name: 'Stadium / Arena', caption: 'Threshold / Carve', icon: 'arena', ground: 'cut',
-    note: 'A daylit route remains public beyond the arena’s sheltered meeting place and recessed ticket doors.',
+    note: 'The saddle rim follows the Studio III arena model. An arched, perforated skirt marks the public underpass and multiple entrances. Studio III sheets 7 and 15.',
     defaults: { ...originals, width: 129, depth: 106, height: 27, gesture: 57, aperture: 57, rows: 14, rowPitch: 82,
       language: 'ribbon', scenario: 'event', sanctuary: 'vented', meeting: 70, recess: 64, passage: 5 },
   },

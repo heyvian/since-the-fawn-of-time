@@ -137,7 +137,8 @@ function densify(path, step = 1.35) {
     const d = horizontalDistance(a, b);
     if (d < .01) continue;
     const n = Math.max(1, Math.ceil(d / step));
-    for (let j = 1; j <= n; j += 1) result.push(a.clone().lerp(b, j / n));
+    for (let j = 1; j < n; j += 1) result.push(a.clone().lerp(b, j / n));
+    result.push(b.clone());
   }
   return result;
 }
@@ -147,11 +148,20 @@ function profile(points, start, end, groundAt, mode, control) {
   for (let i = 1; i < points.length; i += 1) lengths.push(lengths.at(-1) + horizontalDistance(points[i], points[i - 1]));
   const length = lengths.at(-1) || 1;
   return points.map((q, index) => {
+    if (index === 0) return start.clone();
+    if (index === points.length - 1) return end.clone();
     const t = lengths[index] / length;
     // Level paving at either end avoids a step at the existing deck or door.
     const fade = t * t * (3 - 2 * t);
     const shape = Math.sin(Math.PI * t) ** 2;
     const grade = groundAt(q.x, q.z) + .11;
+    if (control.followGrade) {
+      const descent = .14;
+      const fromStart = start.y - descent * lengths[index];
+      const fromEnd = end.y - descent * (length - lengths[index]);
+      const cut = grade + Math.max(0, control.gradeBias) * .15 * shape;
+      return q.clone().setY(Math.max(fromStart, fromEnd, cut));
+    }
     const offset = control.gradeBias * .28 + (mode === 'elevated' ? control.clearance * .45 : 0);
     const gradeProgress = mode === 'terrace' ? smooth(clamp(t / .42, 0, 1)) * .5
       + smooth(clamp((t - .58) / .42, 0, 1)) * .5 : fade;

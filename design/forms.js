@@ -2,9 +2,10 @@ import { BufferGeometry, Float32BufferAttribute } from '../vendor/three.js';
 import { courtyardPrograms, towerLinkDefaults } from '../connections.js';
 import { languages } from './precedents.js';
 import { buildGallery, fitGallery, galleryOpeningWidth } from './bridges.js';
-import { area, atHeight, beam, box, buffer, center, clamp, cubic, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, smooth, solid, tau } from './geometry.js';
+import { area, atHeight, beam, box, buffer, center, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, smooth, solid, tau } from './geometry.js';
 import { fitPortal, portalBreaks, portalPoint, portalSpan } from './portals.js';
 import { hull, makeLanding } from './routes.js';
+import { arenaSection, bladeRing, terraceRing, venueSection } from './studio-profiles.js';
 
 function ringProfile({ width, depth, y, t = 0, p, dx = 0, dz = 0, angle = 0, reverse = 1, lift = 0, scale = 1 }) {
   const form = languages[p.language] ?? languages.ribbon;
@@ -33,6 +34,21 @@ function transform(ring, pose, cell = 0) {
 function inward(ring, factor) {
   const c = center(ring);
   return ring.map((q) => c.clone().lerp(q, factor).setY(q.y));
+}
+
+function ringPlate(parent, outer, inner, outerBottom, innerBottom, finish, name) {
+  const count = outer.length;
+  const positions = [outer, inner, innerBottom, outerBottom].flatMap((ring) => ring.flatMap((q) => q.toArray()));
+  const indices = [];
+  for (let r = 0; r < 4; r += 1) {
+    const next = (r + 1) % 4;
+    for (let i = 0; i < count; i += 1) {
+      const j = (i + 1) % count;
+      indices.push(r * count + i, next * count + i, r * count + j,
+        r * count + j, next * count + i, next * count + j);
+    }
+  }
+  return mesh(parent, buffer(positions, indices), finish, name);
 }
 
 function entries(ring, key, width, target) {
@@ -78,7 +94,9 @@ function facadeBatch(parent, body, doors, solarPanels, p) {
       const az = j / count;
       const seam = (p.gesture / 100 - .42) * smooth(t) * (body.side ?? 1) * .57;
       const pulse = Math.sin((az + seam) * tau * (p.language === 'porous' ? 3 : 2) - .70);
-      const cladding = pulse > (p.language === 'folded' ? .12 : .45 - wraps * mix(.1, .9, p.lobe / 100));
+      const cladding = body.belts
+        ? !body.belts.includes(floor) && (floor > 0 || pulse > -.26)
+        : pulse > (p.language === 'folded' ? .12 : .45 - wraps * mix(.1, .9, p.lobe / 100));
       const factor = sealed ? 1 : cladding ? 1.008 : .976;
       const quad = [centers[floor].clone().lerp(row[j], factor), centers[floor + 1].clone().lerp(next[j], factor),
         centers[floor + 1].clone().lerp(next[k], factor), centers[floor].clone().lerp(row[k], factor)];
@@ -117,7 +135,7 @@ function facadeBatch(parent, body, doors, solarPanels, p) {
   if (faces[1].length) mesh(glass, buffer(surface[1], faces[1]), 'glass', sealed ? 'Flush façade glazing' : 'Glazing recessed behind the skin');
   for (const port of apertures) {
     if (port.portal) {
-      if (!port.gallery) renderEntryClosure(parent, port.portal);
+      if (!port.gallery || port.exterior) renderEntryClosure(parent, port.portal);
       continue;
     }
     const portal = group(parent, port.gallery ? 'Sky gallery thresholds' : 'Program entrance');
@@ -154,7 +172,11 @@ function floors(parent, body, p, detailing) {
   const host = group(parent, 'Level floor plates');
   for (const [i, ring] of body.rings.entries()) {
     const slab = inward(ring, i === body.rings.length - 1 ? .996 : .96);
-    solid(host, [atHeight(slab, slab[0].y - (detailing?.depth ?? 28) / 100), slab],
+    const bottom = atHeight(slab, slab[0].y - (detailing?.depth ?? 28) / 100);
+    if (body.atrium && i > 0) {
+      const opening = inward(slab, body.atrium);
+      ringPlate(host, slab, opening, bottom, atHeight(opening, bottom[0].y), 'edge', 'Open atrium floor slab');
+    } else solid(host, [bottom, slab],
       i === body.rings.length - 1 ? 'path' : 'edge', i === body.rings.length - 1 ? 'Roof terrace' : 'Floor slab');
     if (detailing && detailing.system !== 'off' && i < body.rings.length - 1) {
       const structural = group(host, 'Columns tied to level slabs');
@@ -192,23 +214,21 @@ function towerPlan(p, ctx) {
   const terraceIndex = Math.round((plazaLevel - g) / pitch);
   const pair = [short, taller].map((count, i) => {
     const side = i ? 1 : -1;
-    const ratio = i ? 1 : .93;
+    const shelter = p.sanctuary === 'sheltered' ? 1 : p.sanctuary === 'vented' ? -1 : 0;
     const rings = Array.from({ length: count + 1 }, (_, floor) => {
-      const t = floor / count;
-      const base = 1 + p.flare / 100 * .52 * (1 - t) ** 3;
-      const waist = 1 - t * (.22 + p.gesture / 100 * .21) - .14 * Math.sin(Math.PI * t);
-      const offset = p.width * (.175 + p.gap / 100 * .097);
-      const wind = ctx.environment.windLocal;
-      const shelter = p.sanctuary === 'sheltered' ? 1 : p.sanctuary === 'vented' ? -1 : 0;
-      const windStep = side * shelter * ctx.environment.windWeight * (1 - t) ** 2;
-      return transform(ringProfile({ width: p.width * .327 * ratio, depth: p.depth * (.49 + i * .044), y: g + floor * pitch, t, p, reverse: side,
-        dx: side * (offset + t * p.width * .097) + wind.x * windStep * p.width * .13,
-        dz: p.depth * (.069 + .09 * t) * side + wind.z * windStep * p.depth * .24,
-        angle: side * (.12 + p.twist / 510) + ctx.environment.windYaw * (1 - t) ** 2,
-        scale: base * waist }), ctx.pose);
+      const wind = ctx.environment.windLocal.clone().multiplyScalar(ctx.environment.windWeight);
+      return transform(bladeRing(p, side, floor / count, g + floor * pitch, wind, shelter, ctx.environment.windYaw), ctx.pose);
     });
-    return { key: i ? 'east' : 'west', title: i ? 'East tower' : 'West tower', rings, pitch, side };
+    return { key: i ? 'east' : 'west', title: i ? 'East blade tower' : 'West blade tower', rings, pitch, side };
   });
+  const podium = Array.from({ length: terraceIndex }, (_, index) => {
+    const level = index + 1;
+    const outer = transform(terraceRing(p, 1 - index * .046, g + level * pitch), ctx.pose);
+    const inner = inward(outer, mix(.42, .60, p.aperture / 100) + index * .033);
+    return { level, outer, inner };
+  });
+  const publicDeck = podium.at(-1);
+  const amenityDeck = podium[Math.max(0, podium.length - 2)];
   const sky = { ...towerLinkDefaults.sky, perimeter: 82, ...ctx.iteration.connections?.sky };
   const roof = { ...towerLinkDefaults.roof, perimeter: 85, ...ctx.iteration.connections?.roof };
   const bridges = [];
@@ -234,71 +254,78 @@ function towerPlan(p, ctx) {
     bridge(floor, sky, 'sky');
   }
   if (roof.mode !== 'off') bridge(short, roof, 'roof');
-  const market = pair[0].rings[terraceIndex];
-  const amenities = pair[1].rings[Math.max(1, terraceIndex - 1)];
   const targets = {
-    commercial: entries(market, 'west', 5.9, ctx.ports.high),
-    amenities: entries(amenities, 'east', 5.5, ctx.ports.moderate),
+    commercial: entries(publicDeck.outer, 'podium', 6.6, ctx.ports.high),
+    amenities: entries(amenityDeck.outer, 'podium', 5.5, ctx.ports.moderate),
     residential: entries(pair[0].rings[0], 'west', 4.1, ctx.ports.low),
   };
   const obstacles = pair.flatMap((body) => [[0, 2], [2, 4], [4, 6]].map(([a, b]) =>
     volumeObstacle(body, Math.min(a, body.rings.length - 1), Math.min(b, body.rings.length - 1))));
   const court = ctx.pose(point(0, g, p.depth * .06));
-  return { pair, bridges, obstacles, targets, terraceIndex, plazaLevel, pitch, court, requested: sky.mode === 'off' ? 0 : sky.count, roofRequested: roof.mode !== 'off',
-    footprints: pair.flatMap((body) => body.rings.map((ring, i) => ({ cell: 0, ring, upper: i > 0 }))) };
+  return { pair, podium, bridges, obstacles, targets, terraceIndex, plazaLevel, pitch, court, requested: sky.mode === 'off' ? 0 : sky.count, roofRequested: roof.mode !== 'off',
+    footprints: [...pair.flatMap((body) => body.rings.map((ring, i) => ({ cell: 0, ring, upper: i > 0 }))),
+      ...podium.map(({ outer }) => ({ cell: 0, ring: outer, upper: true }))] };
 }
 
 function podiumProgram(parent, p, ctx, plan, doors) {
-  const high = doors.find(({ program }) => program === 'commercial') ?? plan.targets.commercial.candidates[0];
-  const low = doors.find(({ program }) => program === 'residential') ?? plan.targets.residential.candidates[0];
-  if (!high || !low) return;
   const program = group(parent, 'Elevated public terrace');
-  const weather = group(program, 'Sheltered market and workshop bays');
-  const walk = group(program, 'Continuous public walk');
-  const canopy = group(program, 'Terrace roof');
-  const portals = group(program, 'Residential lobby address');
-  const run = Math.min(p.depth * .43, p.rooms * 2.3);
-  const side = high.tangent.clone();
-  const out = high.normal.clone();
-  const bay = run / p.rooms;
-  const endpoint = high.point.clone().addScaledVector(side, run * .86);
-  const start = high.point.clone().addScaledVector(side, -run * .12);
-  const outer = cubic(start.clone().addScaledVector(out, .55), start.clone().lerp(endpoint, .28).addScaledVector(out, 1.4),
-    endpoint.clone().addScaledVector(out, 1.35), endpoint.clone().addScaledVector(out, .46), 24);
-  deck(walk, outer, () => 3.0, .30, 'path', 'Public walk at arrival level');
-  const hood = p.sanctuary === 'sheltered' ? 3.45 : 2.92;
-  const roof = outer.map((q, i) => {
-    const t = i / (outer.length - 1);
-    return [q.clone().addScaledVector(out, -1.55).setY(q.y + hood - .32),
-      q.clone().setY(q.y + hood + Math.sin(t * Math.PI) * .52),
-      q.clone().addScaledVector(out, 2.27).setY(q.y + hood - .61)];
-  });
-  skin(canopy, roof, 'edge', 'Folded terrace canopy');
-  for (let i = 0; i < p.rooms; i += 1) {
-    const offset = (i + .5) * bay - run * .12;
-    const q = high.point.clone().addScaledVector(side, offset).addScaledVector(out, -1.03);
-    const use = p.scenario === 'closed' ? 'Secured bay' : p.scenario === 'workshop' ? 'Workshop' : 'Market stall';
-    const room = group(weather, `${use} ${i + 1}`);
-    for (const sign of [-1, 1]) {
-      const jamb = q.clone().addScaledVector(side, bay * sign * .46);
-      beam(room, jamb, jamb.clone().setY(jamb.y + 2.7), .16, 'shade', 'Reusable bay frame', 4);
+  const ribbons = group(program, 'Shared podium and open courtyard');
+  const posts = group(ribbons, 'Podium bearings outside the public passage');
+  const paths = ctx.routes.flatMap((route) => [route, route.branch].filter(Boolean));
+  const thickness = ctx.detail ? ctx.detail.depth / 100 : .52;
+  for (const { outer, inner, level } of plan.podium) {
+    const host = group(ribbons, `Public podium level ${level}`);
+    const underside = (ring) => ring.map((q, i) => q.clone().setY(q.y - thickness - .22 * Math.sin(i / ring.length * tau) ** 2));
+    ringPlate(host, outer, inner, underside(outer), underside(inner), 'path', 'Continuous occupied podium ring');
+    for (const { point: gate, normal, width } of doors.filter((entry) => entry.owner === 'podium' && Math.abs(entry.point.y - outer[0].y) < .08)) {
+      const axis = [gate.clone().addScaledVector(normal, .12).setY(gate.y + .008), gate.clone().addScaledVector(normal, -1.25).setY(gate.y + .008)];
+      deck(host, axis, (t) => mix(width, width * 1.20, t), .19, 'path', 'Flush path landing into occupied podium');
     }
-    if (p.scenario === 'closed') {
-      const closure = box(room, q.clone().setY(q.y + 1.31), bay * .89, 2.62, .14, 'shade', 'Independent shutter');
-      closure.rotation.y = Math.atan2(out.x, out.z);
-    } else {
-      const bench = box(room, q.clone().addScaledVector(out, -.27).setY(q.y + .46), bay * .68, .92, .63,
-        p.scenario === 'workshop' ? 'clay' : 'patina', p.scenario === 'workshop' ? 'Work surface' : 'Market counter');
-      bench.rotation.y = Math.atan2(out.x, out.z);
+    const from = outer.map((q, i) => q.clone().lerp(inner[i], .44));
+    if (level === 1) {
+      for (let i = 1; i < from.length; i += 4) {
+        const q = from[i];
+        const base = ctx.groundAt(q.x, q.z);
+        const clear = paths.every((route) => route.points.every((station) =>
+          horizontalDistance(station, q) > route.width * .58 + .75));
+        if (!clear || q.y - base < 1.3) continue;
+        beam(posts, q.clone().setY(base), q.clone().setY(q.y - thickness * .60), ctx.detail ? ctx.detail.column / 100 : .43,
+          'shade', 'Podium pier on surveyed grade', 5);
+      }
+    }
+    const rail = inner.map((q) => q.clone().setY(q.y + .92));
+    for (let i = 0; i < rail.length; i += 2) {
+      const q = rail[i], r = rail[(i + 2) % rail.length];
+      beam(host, q, r, .075, 'shade', 'Courtyard guard');
+      beam(host, inner[i], q, .07, 'shade', 'Courtyard guard post', 4);
     }
   }
-  const threshold = low.point.clone().addScaledVector(low.normal, -mix(.18, 1.55, p.recess / 100));
-  const lender = box(portals, threshold.clone().setY(low.point.y - .10), 2.8, .20, 2.65, 'patina', 'Daily lobby paving');
-  lender.rotation.y = Math.atan2(low.normal.x, low.normal.z);
-  return {
-    from: outer[Math.min(outer.length - 1, 10)].clone().addScaledVector(out, 1.28).setY(high.point.y + 1.64),
-    to: threshold.clone().lerp(high.point, .72).setY(high.point.y + 1.4),
-  };
+
+  const upper = plan.podium.at(-1);
+  const high = doors.find(({ program }) => program === 'Commercial podium') ?? plan.targets.commercial.candidates[0];
+  const low = doors.find(({ program }) => program === 'Residential lobby') ?? plan.targets.residential.candidates[0];
+  const weather = group(program, 'Sheltered market and workshop bays');
+  const start = high.index ?? 0;
+  function station(i) {
+    const j = (i + upper.outer.length) % upper.outer.length;
+    return upper.outer[j].clone().lerp(upper.inner[j], .36);
+  }
+  for (let i = 0; i < p.rooms; i += 1) {
+    const j = start + 4 + i * 2;
+    const q = station(j);
+    if (paths.some((route) => route.points.some((arrival) => Math.abs(arrival.y - q.y) < .20
+      && horizontalDistance(arrival, q) < route.width * .52 + 1.25))) continue;
+    const next = station(j + 1);
+    const axis = next.clone().sub(q).setY(0).normalize();
+    const inward = point(axis.z, 0, -axis.x);
+    const use = p.scenario === 'closed' ? 'Secured bay' : p.scenario === 'workshop' ? 'Workshop' : 'Market stall';
+    const room = group(weather, `${use} ${i + 1}`);
+    const span = Math.max(.8, horizontalDistance(q, next) * 1.35);
+    const part = box(room, q.clone().setY(q.y + (p.scenario === 'closed' ? 1.17 : .43)),
+      span, p.scenario === 'closed' ? 2.34 : .86, .45, p.scenario === 'closed' ? 'shade' : 'patina', use);
+    part.rotation.y = Math.atan2(inward.x, inward.z);
+  }
+  return { from: station(start + 2).setY(high.point.y + 1.64), to: low.point.clone().lerp(high.point, .74).setY(high.point.y + 1.35) };
 }
 
 function courtyard(parent, ctx, plan) {
@@ -328,7 +355,12 @@ function renderTower(parent, p, ctx, plan, doors, solarPanels) {
     facadeBatch(host, body, all, solarPanels, p);
     const final = body.rings.at(-1);
     const rim = group(host, 'Roof perimeter');
-    const top = final.map((q, i) => q.clone().setY(q.y + .40 + .12 * Math.sin(i / final.length * tau)));
+    const front = ctx.pose(point(0, 0, body.side)).sub(ctx.pointAt).setY(0).normalize();
+    const crown = center(final);
+    const top = final.map((q) => {
+      const tilt = clamp(q.clone().sub(crown).dot(front) / Math.max(1, p.depth * .22), -.5, .5);
+      return q.clone().setY(q.y + .38 + (tilt + .5) * mix(.80, 2.10, p.lean / 100));
+    });
     const roofDoor = all.find((door) => door.owner === body.key && door.portal && !door.portal.next);
     if (!roofDoor) skin(rim, [final, top], 'edge', 'Rising roof parapet', { wrap: true });
     else {
@@ -365,11 +397,8 @@ function renderTower(parent, p, ctx, plan, doors, solarPanels) {
 
 function arenaPlan(p, ctx) {
   const g = ctx.grade;
-  const br = p.language === 'folded' ? .84 : .91;
-  const ring = (fraction, height, lift = 0) => transform(ringProfile({
-    width: p.width, depth: p.depth, y: height, angle: (p.twist - 50) / 420, t: 0,
-    p: { ...p, lobe: p.lobe * .52 }, lift, scale: fraction,
-  }), ctx.pose);
+  const br = .80;
+  const ring = (fraction, height, lift = 0) => transform(arenaSection(p, fraction, height, lift), ctx.pose);
   const radius = Math.min(p.width, p.depth) * .5;
   const pitch = p.rowPitch / 100;
   const aisle = 1.8;
@@ -384,11 +413,27 @@ function arenaPlan(p, ctx) {
     low: entries(landingRing, 'bowl', 5.0, ctx.ports.low),
   };
   const lower = ring(br * .99, g + .06);
+  const passage = ring(.91, g).reduce((best, q) => {
+    const span = (p) => horizontalDistance(p, ctx.ports.low) + horizontalDistance(p, ctx.outlets.low);
+    return span(q) < span(best) ? q : best;
+  });
   return { ring, rows, requested, pitch, radius, targets,
     obstacles: [{ key: 'bowl', from: g - 2, to: g + p.height * .67, polygon: hull(lower) }],
     footprints: [{ cell: 0, ring: lower, upper: false }, { cell: 0, ring: ring(1.01, g + p.height), upper: true }],
-    court: ctx.pose(point(0, g, p.depth * .48)), br,
+    court: passage, br,
   };
+}
+
+function perforatedBay(parent, lower, upper, normal, porosity) {
+  const boundary = [[0, 0], [.5, 0], [1, 0], [1, .5], [1, 1], [.5, 1], [0, 1], [0, .5]];
+  const around = [225, 270, 315, 0, 45, 90, 135, 180].map((a) => a * Math.PI / 180);
+  const r = mix(.17, .40, porosity / 100);
+  const surface = (u, v) => lower[0].clone().lerp(lower[1], u).lerp(upper[0].clone().lerp(upper[1], u), v)
+    .addScaledVector(normal, .14);
+  const outer = boundary.map(([u, v]) => surface(u, v));
+  const opening = around.map((a) => surface(.5 + r * Math.cos(a), .5 + r * Math.sin(a)));
+  const underside = (ring) => ring.map((q) => q.clone().addScaledVector(normal, -.075));
+  ringPlate(parent, outer, opening, underside(outer), underside(opening), 'edge', 'Perforated entry screen');
 }
 
 function renderArena(parent, p, ctx, plan, doors, solarPanels) {
@@ -416,43 +461,79 @@ function renderArena(parent, p, ctx, plan, doors, solarPanels) {
     skin(seat, [atHeight(outside, y + .40), outside], 'shade', 'Riser', { wrap: true, omit: (_, j) => j % Math.round(inside.length / 8) === 0 });
   }
   const envelope = group(parent, 'Canopy and concourse');
-  const upperY = ground + p.height * .56;
-  const upper = ring(plan.br * .95, upperY);
-  const lower = ring(plan.br, ground + .35);
-  const bowlBody = { key: 'bowl', title: 'Concourse', rings: [lower, atHeight(upper, ground + 3.7), upper], pitch: 3.6 };
-  baseToGrade(envelope, lower, ctx);
-  facadeBatch(envelope, bowlBody, doors, solarPanels, p);
   const concourse = group(host, 'Public edge and controlled concourse');
   const shell = group(envelope, 'Folded roof');
-  const crease = group(shell, 'Radial panel joints');
-  const sweep = p.gesture / 100;
-  const aperture = .45 + p.aperture / 530;
+  const saddle = p.height * mix(.46, .67, p.gesture / 100);
   const high = doors.find((port) => port.tier === 'high') ?? plan.targets.high.candidates[0];
   const low = doors.find((port) => port.tier === 'low') ?? plan.targets.low.candidates[0];
-  const close = (point) => Math.exp(-(horizontalDistance(point, high.point) ** 2) / Math.max(1, p.width ** 2 * .072));
-  const roof = [ring(1.006, ground + p.height * .55, p.height * .13 * sweep),
-    ring(.96, ground + p.height * .78, p.height * .17 * sweep),
-    ring(.73 + p.lobe * .0004, ground + p.height * .98, p.height * .12 * sweep),
-    ring(aperture, ground + p.height * .77, p.height * .22 * sweep)];
-  for (const [r, row] of roof.entries()) {
-    for (const [j, q] of row.entries()) {
-      q.y += close(q) * p.meeting / 100 * p.height * (.16 - r * .035);
-      if (r > 0) q.y += Math.sin(j / row.length * tau * 8) * p.lobe * .015 * (r === 2 ? 1 : .40);
+  const inner = Math.min(.82, Math.max(.69, .408 + plan.rows * plan.pitch / plan.radius + .04));
+  const edgeHeight = ground + p.height * .29;
+  const roof = [ring(1.005, edgeHeight, saddle), ring(.963, edgeHeight + .44, saddle * .97),
+    ring(.887, edgeHeight + .75, saddle * .81), ring(inner, ground + .75 + plan.rows * .40, saddle * .43)];
+  const faceRise = p.height * .037 + p.meeting * .016;
+  for (const [row, band] of roof.entries()) {
+    for (const q of band) {
+      q.y += Math.exp(-(horizontalDistance(q, high.point) ** 2) / (p.width ** 2 * .052)) * faceRise * (1 - row * .11);
     }
   }
+  const underside = roof.map((row, i) => row.map((q) => q.clone().setY(q.y - (.31 + Math.sin(i / 3 * Math.PI) * .37))));
   skin(shell, roof, 'edge', 'Pleated canopy skin', { wrap: true });
-  const underside = roof.map((row, i) => row.map((q) => q.clone().setY(q.y - (.34 + Math.sin(i / 3 * Math.PI) * .54))));
   skin(shell, underside, 'clay', 'Continuous canopy soffit', { wrap: true });
   for (const i of [0, 3]) skin(shell, [roof[i], underside[i]], 'shade', 'Closed roof hem', { wrap: true });
-  const interval = p.fabrication >= 60 ? 3 : 5;
-  for (let j = 0; j < roof[0].length; j += interval) {
-    for (let row = 0; row < roof.length - 1; row += 1) {
-      beam(crease, roof[row][j], roof[row + 1][j], .13, 'shade', 'Pleat seam');
+
+  const publicRoute = ctx.routes.find(({ tier }) => tier === 'low');
+  const path = publicRoute?.points ?? [];
+  const carving = doors.filter(({ tier }) => tier !== 'low').map((entry) => ({ q: entry.point, width: entry.width, lift: 3.15 + p.recess * .021 }));
+  if (path.length) {
+    const center = path.reduce((nearest, q) =>
+      horizontalDistance(q, plan.court) < horizontalDistance(nearest, plan.court) ? q : nearest);
+    if (horizontalDistance(center, plan.court) < 9) carving.push({ q: center, width: publicRoute.width * 2.6 + 4, lift: 3.3 + p.recess * .02 });
+  }
+  const spring = ring(.915, ground + .24);
+  const threshold = spring.map((q) => {
+    const relief = Math.max(0, ...carving.map(({ q: gate, width, lift }) => {
+      const range = width * .98 + 2.3;
+      const distance = horizontalDistance(q, gate);
+      return Math.max(0, 1 - (distance / range) ** 2) ** 1.5 * Math.max(lift, gate.y - q.y + 2.75);
+    }));
+    return q.clone().setY(q.y + relief);
+  });
+  const shoulders = ring(.944, ground + p.height * .16, saddle * .34);
+  const base = group(envelope, 'Scalloped entrance skirt');
+  for (let i = 0; i < spring.length; i += 1) {
+    const j = (i + 1) % spring.length;
+    const reveal = [underside[0][i], underside[0][j]];
+    const bottom = [threshold[i], threshold[j]].map((q, k) => q.clone().setY(Math.min(q.y, reveal[k].y - 1.04)));
+    const crown = [shoulders[i], shoulders[j]].map((q, k) => q.clone().setY(
+      Math.min(reveal[k].y - .27, Math.max(q.y, bottom[k].y + .72))));
+    const porous = (i % 6 < 3 + Math.floor(p.aperture / 38));
+    skin(base, [bottom, crown, reveal], porous ? 'glass' : 'clay', porous ? 'Recessed arena glazing' : 'Compression skirt panel');
+    const edge = spring[i].clone();
+    if (threshold[i].y < edge.y + .7) {
+      edge.y = ctx.groundAt(edge.x, edge.z);
+      beam(base, edge, threshold[i].clone().lerp(crown[0], .39), .26, 'shade', 'Bearing at arch spring', 6);
     }
+    if (!porous) continue;
+    const normal = point(spring[j].z - spring[i].z, 0, spring[i].x - spring[j].x).normalize();
+    solarPanels.push({ corners: [bottom[0], crown[0], crown[1], bottom[1]], normal,
+      width: horizontalDistance(bottom[0], bottom[1]), phase: i });
+    if (carving.some(({ q, width }) => horizontalDistance(q, bottom[0]) < width * 1.8) && i % 2 === 0) {
+      perforatedBay(base, bottom, crown, normal, p.aperture);
+    } else if (i % (p.fabrication > 61 ? 1 : 2) === 0) {
+      beam(base, bottom[0], crown[1], .086, 'shade', 'Diagonal porch screen', 4);
+    }
+  }
+  const landings = group(concourse, 'Public ground beneath the carved arches');
+  for (const entry of doors.filter(({ tier }) => tier !== 'high')) {
+    const q = entry.point;
+    const outside = q.clone().addScaledVector(entry.normal, .12);
+    const inside = q.clone().addScaledVector(entry.normal, -2.0);
+    deck(landings, [outside, q, inside], (t) => mix(entry.width, entry.width * 1.16, Math.sin(t * Math.PI)), .23,
+      'path', 'Continuous paving through arena entrance');
   }
   const door = high.point.clone().addScaledVector(high.normal, -mix(.7, 4.0, p.recess / 100));
   const curb = door.clone().addScaledVector(high.tangent, -Math.min(high.width * .20, mix(.65, 1.6, p.meeting / 100)));
-  deck(concourse, [high.point, curb], (t) => mix(high.width * .87, 5.2, t), .22, 'path', 'Recessed ticket approach');
+  deck(concourse, [high.point, curb], (t) => mix(high.width, Math.min(high.width, 5.2), t), .22, 'path', 'Recessed ticket approach');
   const meeting = group(concourse, 'Sheltered meeting place');
   const seatRadius = mix(2.7, 6.2, p.meeting / 100);
   const meetingCenter = high.point.clone().addScaledVector(high.tangent, seatRadius + p.passage * .55)
@@ -494,39 +575,50 @@ function venuePlan(p, ctx) {
   const ground = ctx.grade + .43;
   const pair = [floorCount, lower].map((count, index) => {
     const side = index ? 1 : -1;
+    const joint = Math.max(2, Math.round(count * .47));
+    const other = ctx.cells[index ? 0 : 1];
+    const cell = ctx.cells[index];
+    const toward = point(other.center[0] - cell.center[0], 0, other.center[1] - cell.center[1]).normalize();
     const rings = Array.from({ length: count + 1 }, (_, floor) => {
       const t = floor / count;
-      return transform(ringProfile({ width: p.width * (index ? .41 : .53), depth: p.depth * (index ? .62 : .79), t,
-        y: ground + floor * pitch, p, dx: side * p.width * (.12 + p.gap * .0031),
-        dz: side * p.depth * (.06 + .05 * t),
-        angle: side * (.18 + p.lean / 220),
-        scale: .96 + Math.sin(t * Math.PI * 1.23) * (.09 + p.lobe * .0013) - t * (.27 + p.flare * .001), reverse: side,
-      }), ctx.pose, index);
+      const band = index ? t : floor <= joint ? floor / joint : (floor - joint) / (count - joint);
+      const ring = venueSection(p, index, t, band, ground + floor * pitch);
+      const inset = index ? .94 : 1 - Math.max(0, t - .28) * .27;
+      return transform(ring.map((q) => point(q.x * inset, q.y, q.z * inset)), ctx.pose, index)
+        .map((q) => q.addScaledVector(toward, p.width * (.065 + p.gap * .00043)));
     });
-    return { key: index ? 'casino' : 'culture', title: index ? 'Casino' : 'Cultural centre', rings, pitch, side };
+    return { key: index ? 'casino' : 'culture', title: index ? 'Low casino bowl' : 'Stacked cultural rings',
+      rings, pitch, side, belts: index ? [1] : [joint - 1, count - 1],
+      atrium: index ? 0 : clamp(.39 + p.aperture * .0017, .40, .57) };
   });
-  // Keep the exhibition address on level one. Carry the longer shared span
-  // one floor higher so the fixed public network can pass underneath it.
-  const level = 2;
-  const galleryStyle = { mode: 'shell', perimeter: mix(47, 96, p.gesture / 100), sweep: p.gesture * .70, width: 3.2 + p.overlook * .043,
-    crown: 3.5, pressure: 27, tension: 61, sag: 20 };
-  const gallery = fitGallery(pair[0].rings[level], pair[1].rings[level], galleryStyle);
-  if (gallery) {
+  const roofLevel = lower;
+  const level = Math.min(2, roofLevel - 1);
+  const galleryStyle = { mode: 'shell', perimeter: mix(47, 96, p.gesture / 100), sweep: p.gesture * .57, width: 3.2 + p.overlook * .043,
+    crown: 2.2, pressure: 27, tension: 61, sag: 20 };
+  function crossing(level, exterior) {
+    const settings = exterior
+      ? { ...galleryStyle, width: galleryStyle.width * .88, sweep: galleryStyle.sweep - 12 } : galleryStyle;
+    const gallery = fitGallery(pair[0].rings[level], pair[1].rings[level], settings);
+    if (!gallery) return;
     gallery.start.owner = 'culture';
     gallery.end.owner = 'casino';
     for (const [i, port] of [gallery.start, gallery.end].entries()) {
       port.gallery = true;
+      port.exterior = exterior;
       port.width = galleryOpeningWidth(gallery);
       port.portal = fitPortal(pair[i], port, level, port.width);
     }
+    return gallery;
   }
+  const gallery = crossing(level, false);
+  const roofLink = crossing(roofLevel, true);
   const street = center(pair[0].rings[0]).lerp(center(pair[1].rings[0]), .50).setY(ground);
   const targets = {
     high: entries(pair[0].rings[1], 'culture', 6.2, ctx.ports.high),
-    moderate: entries(pair[1].rings[0], 'casino', 4.3, ctx.ports.moderate),
+    moderate: entries(pair[1].rings[1], 'casino', 4.3, ctx.ports.moderate),
     low: entries(pair[0].rings[0], 'culture', 5.2, ctx.ports.low),
   };
-  return { pair, gallery, galleryStyle, street, level,
+  return { pair, gallery, galleryStyle, roofLink, roofLevel, street, level,
     publicAccess: (door) => venueAccess(door ?? gallery?.start ?? targets.high.candidates[0], street, ctx, p),
     obstacles: pair.map((body) => volumeObstacle(body, 0, Math.min(3, body.rings.length - 1))), targets,
     court: street, footprints: pair.flatMap((body, i) => body.rings.map((ring, j) => ({ ring, cell: i, upper: j > 0 }))),
@@ -558,8 +650,8 @@ function venueAccess(goal, street, ctx, p) {
 }
 
 function renderVenue(parent, p, ctx, plan, doors, solarPanels) {
-  const gallery = plan.gallery;
-  const allDoors = gallery ? [...doors, gallery.start, gallery.end] : doors;
+  const { gallery, roofLink } = plan;
+  const allDoors = [...doors, ...[gallery, roofLink].filter(Boolean).flatMap(({ start, end }) => [start, end])];
   for (const body of plan.pair) {
     const host = group(parent, body.title);
     baseToGrade(host, body.rings[0], ctx);
@@ -567,9 +659,15 @@ function renderVenue(parent, p, ctx, plan, doors, solarPanels) {
     facadeBatch(host, body, allDoors, solarPanels, p);
     const cap = group(host, 'Roof landscape');
     const roof = body.rings.at(-1);
-    const deckRing = inward(roof, .61);
-    const ridge = roof.map((q, i) => q.clone().setY(q.y + 1.0 + p.flare / 100 * 2.1 * (1 + Math.sin(i / roof.length * tau - .55))));
-    skin(cap, [roof, ridge, atHeight(deckRing, roof[0].y + .18)], 'edge', 'Folded roof rim', { wrap: true });
+    const deckRing = inward(roof, body.atrium ? body.atrium + .14 : .71);
+    const ridge = roof.map((q, i) => q.clone().setY(q.y + .42 + p.flare / 100 * .74 * (1 + Math.sin(i / roof.length * tau - .55))));
+    const hatch = roofLink?.end.owner === body.key ? roofLink.end.portal : null;
+    skin(cap, [roof, ridge, atHeight(deckRing, roof[0].y + .04)], 'edge', 'Folded roof rim',
+      { wrap: true, omit: (_, j) => hatch && portalSpan(hatch, j) });
+    if (body.atrium) {
+      const inner = body.rings.slice(1).map((ring) => inward(ring, body.atrium));
+      skin(cap, inner, 'glass', 'Cultural atrium lining', { wrap: true });
+    }
   }
   const { goal, scale, landing, lower, rise, number, run, approach, length, stairEnd, stairStart, side, lift, entry } =
     plan.publicAccess(doors.find((door) => door.tier === 'high'));
@@ -600,6 +698,25 @@ function renderVenue(parent, p, ctx, plan, doors, solarPanels) {
     }
   }
 
+  if (roofLink) {
+    const promenade = group(parent, 'Public roof-to-roof envelope walk');
+    const center = [
+      roofLink.start.point.clone().addScaledVector(roofLink.start.normal, -1.28),
+      ...roofLink.points,
+      roofLink.end.point.clone().addScaledVector(roofLink.end.normal, -1.68),
+    ];
+    const width = (t) => roofLink.width * (1.18 - Math.sin(t * Math.PI) * .20);
+    deck(promenade, center, width, .48, 'path', 'Continuous rooftop ribbon deck');
+    for (const sign of [-1, 1]) {
+      const rows = center.map((q, i) => {
+        const side = lateral(center, i).multiplyScalar(sign);
+        const edge = q.clone().addScaledVector(side, width(i / (center.length - 1)) / 2);
+        return [edge.clone().setY(edge.y - .43), edge.clone().addScaledVector(side, .20).setY(edge.y + .30),
+          edge.clone().addScaledVector(side, .07).setY(edge.y + 1.04)];
+      });
+      skin(promenade, rows, 'edge', 'Envelope extension and roof walk guard');
+    }
+  }
   const access = group(rail, 'Public stair and step-free lift');
   if (length >= run + 1.1) {
     for (let i = 0; i < number; i += 1) {
@@ -645,7 +762,10 @@ function renderVenue(parent, p, ctx, plan, doors, solarPanels) {
   }
   parent.userData.casinoFit = { pitch: plan.pair[0].pitch,
     levels: plan.pair.map((body) => body.rings.length - 1),
-    spans: gallery ? [{ index: plan.level, width: gallery.width, openSpan: gallery.span, kind: 'Public encounter gallery' }] : [] };
+    spans: [
+      ...(gallery ? [{ index: plan.level, width: gallery.width, openSpan: gallery.span, kind: 'Covered lower encounter gallery' }] : []),
+      ...(roofLink ? [{ index: plan.roofLevel, width: roofLink.width, openSpan: roofLink.span, kind: 'Public roof walk' }] : []),
+    ] };
   return { from: lower.clone().addScaledVector(approach, -1.9).setY(lower.y + 1.65),
     to: landing.clone().setY(landing.y + .95) };
 }

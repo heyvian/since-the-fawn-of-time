@@ -30,7 +30,7 @@ export const tiers = {
 };
 
 export const towerLinkDefaults = {
-  sky: { mode: 'rigid', count: 1, level: 49, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
+  sky: { mode: 'rigid', count: 2, level: 36, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
   roof: { mode: 'off', width: 5.5, sweep: 33, perimeter: 86, crown: 5, tension: 66, pressure: 65, sag: 20 },
 };
 
@@ -50,7 +50,7 @@ export const sites = {
     name: 'Cultural centre parcel · crossing', source: 'Studio III · Cultural centre plan',
     traces: {
       high: { label: 'Main promenade', points: [[-.98, -.92], [-.78, -.67], [-.48, -.56]], mode: 'bridge', width: 8, elevation: 6, sweep: -6 },
-      moderate: { label: 'Casino approach', points: [[.88, 1.06], [.70, .74], [.49, .51]], mode: 'terrace', width: 5, elevation: 2, sweep: 5 },
+      moderate: { label: 'Upper casino entrance', points: [[.88, 1.06], [.70, .74], [.49, .51]], mode: 'terrace', width: 5, elevation: 2, sweep: 5 },
       low: { label: 'Public passage', points: [[.17, -1.20], [.10, -.93], [-.04, -.71]], mode: 'ramp', pattern: 'through', width: 3, elevation: 0, sweep: -2 },
     },
   },

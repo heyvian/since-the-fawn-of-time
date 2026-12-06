@@ -210,6 +210,8 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       signedSweep: settings.sweep / 65,
       preference: ctx.environment.preference, siteCenter: ctx.pointAt,
       groundAt: ctx.groundAt, mode: choice === 'elevated' || settings.mode === 'bridge' ? 'elevated' : settings.mode,
+      followGrade: tier === 'low' && (type === 'tower' || type === 'casino')
+        && choice === 'original' && settings.mode !== 'bridge',
       clearance: detail ? detail.headroom / 10 : 2.6, gradeBias: settings.gradeBias ?? 0,
     };
     // Approach rotation is a preference between real facade sockets, never a
@@ -225,7 +227,7 @@ export function layoutNetwork(type, iteration, ctx, plan) {
     let branch;
     let failure;
     if (wantsThrough) {
-      main = solveThrough(start, outlet, plan.obstacles, options, type === 'arena' ? undefined : plan.court);
+      main = solveThrough(start, outlet, plan.obstacles, options, plan.court);
       if (!main) failure = 'The through alignment did not clear the massing; an exterior arrival was tested instead.';
       else if (target && (tier !== 'low' || type !== 'arena')) {
         branch = branchAt(main, target, plan.obstacles, { ...options, width: Math.min(3.2, options.width) });
@@ -325,27 +327,124 @@ function lining(parent, route, detail) {
   solid(shell, sections, 'clay', 'Arched tunnel lining');
 }
 
+function deckContact(registered, end, direction, across, width) {
+  const { positions, indices } = registered.mesh;
+  const faces = [];
+  const reach = width + 4;
+  for (let i = 0; i < indices.length; i += 3) {
+    const vertices = [0, 1, 2].map((j) => {
+      const k = indices[i + j] * 3;
+      return point(positions[k], positions[k + 1], positions[k + 2]);
+    });
+    if (vertices.every((v) => horizontalDistance(v, end) > reach) ||
+      vertices.every((v) => Math.abs(v.y - end.y) > 1.7)) continue;
+    faces.push(vertices);
+  }
+  function nearest(q) {
+    let winner = end;
+    let score = Infinity;
+    function consider(p) {
+      const delta = p.y - end.y;
+      if (Math.abs(delta) > 1.7) return;
+      const error = horizontalDistance(p, q) ** 2 + delta ** 2 * 1.4;
+      if (error >= score) return;
+      score = error;
+      winner = p;
+    }
+    for (const [a, b, c] of faces) {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const ex = c.x - a.x, ez = c.z - a.z;
+      const d = dx * ez - dz * ex;
+      if (Math.abs(d) < 1e-9) continue;
+      const u = ((q.x - a.x) * ez - (q.z - a.z) * ex) / d;
+      const v = (dx * (q.z - a.z) - dz * (q.x - a.x)) / d;
+      if (u >= 0 && v >= 0 && u + v <= 1) consider(a.clone().addScaledVector(b.clone().sub(a), u).addScaledVector(c.clone().sub(a), v));
+      else {
+        for (const [start, finish] of [[a, b], [b, c], [c, a]]) {
+          const x = finish.x - start.x, z = finish.z - start.z;
+          const run = x * x + z * z;
+          if (!run) continue;
+          const t = clamp(((q.x - start.x) * x + (q.z - start.z) * z) / run, 0, 1);
+          consider(start.clone().lerp(finish, t));
+        }
+      }
+    }
+    return winner.clone().setY(winner.y + .016);
+  }
+  const setback = Math.max(1.6, width * .49);
+  for (const [distance, spread] of [[setback, .59], [.8, .70], [0, .91], [-3.0, .83], [-5.4, .83]]) {
+    const mouth = end.clone().addScaledVector(direction, -distance);
+    const left = nearest(mouth.clone().addScaledVector(across, -width * spread));
+    const right = nearest(mouth.clone().addScaledVector(across, width * spread));
+    if (horizontalDistance(left, right) > width * .22 && right.clone().sub(left).dot(across) > width * .18) return [left, right];
+  }
+  return null;
+}
+
+function integratedDeck(parent, route, depth, finish) {
+  const { points, source } = route;
+  const last = points.length - 1;
+  const section = ([a, b]) => [a, b, b.clone().setY(b.y - depth), a.clone().setY(a.y - depth)];
+  const rows = points.map((q, i) => {
+    const across = lateral(points, i);
+    const width = adjustedWidth(route, i / last);
+    return section([q.clone().addScaledVector(across, -width / 2), q.clone().addScaledVector(across, width / 2)]);
+  });
+  if (source.registered) {
+    const inside = points[Math.min(last, 2)].clone().sub(points[0]).setY(0).normalize();
+    const mouth = deckContact(source.registered, route.start, inside, lateral(points, 0), adjustedWidth(route, 0));
+    if (mouth) {
+      const edge = mouth[0].clone().lerp(mouth[1], .5);
+      const advance = edge.clone().sub(route.start).dot(inside);
+      // Some survey vertices sit at the tip of the old pavement. Start the
+      // new slab at its overlap with the existing deck, without doubling it.
+      const overlap = advance > .25 ? points.findIndex((q) => q.clone().sub(route.start).dot(inside) > advance + .55) : 0;
+      rows.splice(0, Math.min(Math.max(0, overlap), rows.length - 2), section(mouth));
+      route.sourceJunction = mouth.map((q) => q.toArray());
+    }
+    if (route.through) {
+      const inward = points[Math.max(0, last - 2)].clone().sub(points[last]).setY(0).normalize();
+      const exit = deckContact(source.registered, route.outlet, inward, lateral(points, last), adjustedWidth(route, 1));
+      if (exit) {
+        const edge = exit[0].clone().lerp(exit[1], .5);
+        const advance = edge.clone().sub(route.outlet).dot(inward);
+        const overlap = advance > .25 ? rows.findLastIndex((row) => row[0].clone().lerp(row[1], .5)
+          .sub(route.outlet).dot(inward) > advance + .55) : rows.length - 1;
+        const cut = Math.max(2, overlap + 1);
+        rows.splice(cut, rows.length - cut, section(exit));
+        route.outletJunction = exit.map((q) => q.toArray());
+      }
+    }
+  }
+  solid(parent, rows, finish, route.through ? 'Public passage merged with the district decks' : 'Paved approach with surveyed deck junction');
+}
+
 export function renderNetwork(parent, routes, ctx) {
   const root = group(parent, 'Fixed site routes and thresholds');
   for (const route of routes) {
     if (!route.points.length) continue;
     const host = group(root, `${tiers[route.tier].label} · ${route.source.label}`);
     const depth = ctx.detail ? ctx.detail.depth / 100 : .31;
-    deck(host, route.points, (t) => adjustedWidth(route, t), depth, route.tier === 'high' ? 'path' : route.tier === 'moderate' ? 'edge' : 'ground',
-      route.through ? 'Checked public through-way' : 'Approach to reserved threshold');
-    if (route.branch) deck(host, route.branch.points, () => route.branch.width, depth, 'path', 'Public branch to programme');
+    integratedDeck(host, route, depth, route.tier === 'high' ? 'path' : route.tier === 'moderate' ? 'edge' : 'ground');
+    if (route.branch) {
+      const width = (t) => route.branch.width * mix(1.23, 1, Math.min(1, t * 5));
+      deck(host, route.branch.points, width, depth, 'path', 'Public branch to programme');
+    }
     if (route.tunnel) lining(host, route, ctx.detail);
     else if (route.settings.mode === 'fabric') routeCanopy(host, route);
-    if (ctx.detail && !route.tunnel) {
+    if (!route.tunnel) {
       let length = 0;
       for (let i = 1; i < route.points.length - 1; i += 1) {
         const a = route.points[i - 1], q = route.points[i];
         length += horizontalDistance(a, q);
-        if (length < ctx.detail.span) continue;
+        if (length < (ctx.detail?.span ?? 8.5)) continue;
         length = 0;
         const base = ctx.groundAt(q.x, q.z) + .06;
         if (q.y - base < 1.15) continue;
-        beam(host, q.clone().setY(base), q.clone().setY(q.y - depth * .6), ctx.detail.column / 100, 'shade', 'Bearing to graded site', 8);
+        const clashes = routes.some((other) => other !== route && other.points.some((p) => p.y > base && p.y < q.y - .45
+          && horizontalDistance(p, q) < other.width * .50 + .45));
+        if (clashes) continue;
+        beam(host, q.clone().setY(base), q.clone().setY(q.y - depth * .6), (ctx.detail?.column ?? 48) / 100, 'shade', 'Bearing to graded site', 8);
       }
     }
     if (ctx.iteration.research?.patina > 0 && route.entry) {

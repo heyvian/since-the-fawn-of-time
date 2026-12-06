@@ -133,10 +133,11 @@ export function generate(iteration, imported, detailing) {
     panelModule: params.fabrication,
   };
   root.userData.sitePlan = {
-    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure }) => ({
+    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction }) => ({
       tier, port: start.toArray(), endPort: outlet?.toArray(), points: points.map((q) => [q.x, q.z]),
+      sourceJunction, outletJunction,
       profile: points.map((q) => q.y),
-      mode: points.length ? 'built' : 'unfitted', width, program: entry?.program, label: source.label, failure,
+      mode: points.length ? 'built' : 'unfitted', width, program: entry?.program, landingOwner: entry?.owner, label: source.label, failure,
       landing: entry ? [entry.point.x, entry.point.z] : points.length ? [points.at(-1).x, points.at(-1).z] : null,
       height: entry?.point.y ?? points.at(-1)?.y ?? start.y,
     })),
