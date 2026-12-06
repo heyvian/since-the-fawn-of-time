@@ -1,11 +1,14 @@
 import { maxReferenceBytes } from './assets.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
-import { courtyardPrograms, linkForms, routeDefaults, routeForms, routePatterns, sites, tiers, towerLinkDefaults, towerPrograms } from './connections.js';
+import { bridgeLayouts, courtyardPrograms, crownForms, entranceForms, glazingStyles, linkForms, networkPalettes,
+  reliefPatterns, roofUses, routeDefaults, routeForms, routeLandings, routePatterns, routeStudyDefaults,
+  routeUses, sites, tiers, towerLinkDefaults, towerPrograms, towerStudyDefaults } from './connections.js';
 import { critique, formDetails, grounding, importedDefaults } from './design/catalog.js';
 import { languages } from './design/precedents.js';
 import { defaultMaterialStudy, finishCatalog, palettes, zones } from './materials.js';
 import { researchDefaults } from './research.js';
+import { shellDefaults, shellProfiles } from './shell-study.js';
 
 const encoder = new TextEncoder();
 const signature = encoder.encode('FAWN001\n');
@@ -25,10 +28,10 @@ export function buildingSettings(preset, site) {
     params: { approach: 20, passageWidth: 21, ...(definition?.defaults ?? importedDefaults) },
     routes: routeDefaults(site),
     connections: preset === 'tower' ? structuredClone(towerLinkDefaults) : undefined,
-    courtyard: preset === 'tower' ? { use: 'terrace', area: 68 } : undefined,
+    courtyard: preset === 'tower' ? { use: 'seasonal', area: 68 } : undefined,
     climate: { ...climateDefaults },
     research: { ...researchDefaults },
-    form: { rotation: 0, boundary: 'fit' },
+    form: { rotation: 0, boundary: 'fit', palette: 'maya' },
   };
 }
 
@@ -68,29 +71,44 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !choice(iteration.grounding, grounding[iteration.preset])) return false;
 
   const { params, climate, research, form, view, routes, connections, courtyard, build, materialStudies } = iteration;
-  if (!settingsMatch(params, defaults.params) || !settingsMatch(climate, defaults.climate)
-    || !settingsMatch(research, defaults.research) || !settingsMatch(form, defaults.form)
+  const newParams = building.preset === 'imported' ? params
+    : { ...shellDefaults, ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...params };
+  const nextForm = { palette: 'maya', ...form };
+  if (!settingsMatch(newParams, defaults.params) || !settingsMatch(climate, defaults.climate)
+    || !settingsMatch(research, defaults.research) || !settingsMatch(nextForm, defaults.form)
     || !object(view) || !Number.isFinite(view.azimuth) || !Number.isFinite(view.elevation) || !number(view.zoom, .1, 10)
     || ['panX', 'panY'].some((key) => view[key] !== undefined && !Number.isFinite(view[key]))
-    || !settingsMatch(routes, defaults.routes) || !settingsMatch(build, buildDefaults())) return false;
+    || !object(routes) || !settingsMatch(build, buildDefaults())) return false;
   if (!['width', 'depth', 'height'].every((key) => number(params[key], 1, 300))
     || !Number.isInteger(climate.month) || !number(climate.month, 0, months.length - 1)
-    || !['fit', 'overhang'].includes(form.boundary)
+    || !['fit', 'overhang'].includes(nextForm.boundary) || !choice(nextForm.palette, networkPalettes)
     || !choice(build.system, structuralSystems) || !number(build.span, 1, 60)) return false;
   if (building.preset !== 'imported' && (!choice(params.language, languages)
+    || !choice(newParams.shellProfile, shellProfiles) || !number(newParams.shellRise, 0, 100) || !number(newParams.shellGauge, 12, 64)
     || !['sheltered', 'vented', 'neutral'].includes(params.sanctuary))) return false;
   if (critique[building.preset] && !choice(params.scenario, critique[building.preset].choices)) return false;
 
   if (Object.keys(routes).length !== Object.keys(tiers).length
     || !Object.keys(tiers).every((key) => {
-      const route = routes[key];
-      return choice(route.mode, routeForms) && choice(route.pattern, routePatterns)
+      const route = { ...routeStudyDefaults, ...routes[key] };
+      return settingsMatch(route, defaults.routes[key])
+        && choice(route.mode, routeForms) && choice(route.pattern, routePatterns)
+        && choice(route.use, routeUses) && choice(route.landing, routeLandings) && choice(route.entrance, entranceForms)
+        && Number.isInteger(route.variation) && number(route.variation, 0, 12) && number(route.furnishings, 0, 100)
         && number(route.width, 1, 32) && choice(build.crossings[key], crossingTypes)
         && (building.preset !== 'tower' || choice(route.program, towerPrograms));
     })) return false;
 
   if (building.preset === 'tower' && (!number(params.towerPitch, 20, 60) || !number(params.rooms, 1, 20)
-    || !settingsMatch(connections, defaults.connections) || Object.keys(connections).length !== 2
+    || !number(newParams.towerLean, -12, 12) || !number(newParams.podiumCut, 0, 65) || !number(newParams.cutBearing, -180, 180)
+    || !number(newParams.claddingRelief, -60, 60) || !number(newParams.windowRelief, -60, 60)
+    || !choice(newParams.claddingPattern, reliefPatterns) || !choice(newParams.windowPattern, reliefPatterns)
+    || !choice(newParams.glazingStyle, glazingStyles) || !choice(newParams.roofUse, roofUses)
+    || !choice(newParams.crownForm, crownForms) || !number(newParams.roofWind, 0, 100)
+    || !number(newParams.contextEcho, 0, 100)
+    || !object(connections) || Object.keys(connections).length !== 2
+    || !settingsMatch({ ...connections, sky: { layout: 'parallel', ...connections.sky } }, defaults.connections)
+    || !choice(connections.sky.layout ?? 'parallel', bridgeLayouts)
     || !Object.values(connections).every((link) => choice(link.mode, linkForms) && number(link.width, 1, 32))
     || !number(connections.sky.count, 1, 6)
     || !settingsMatch(courtyard, defaults.courtyard) || !choice(courtyard.use, courtyardPrograms))) return false;
@@ -187,6 +205,12 @@ export function copyWorkspace({ workspace, files }, newId) {
   const buildings = new Map(workspace.concepts.map((building) => {
     const iterations = new Map(building.iterations.map((iteration) => [iteration.id, {
       ...iteration, id: newId(), modelId: referenceId(iteration.modelId),
+      ...(building.preset !== 'imported' ? { params: { ...shellDefaults,
+        ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...iteration.params } } : {}),
+      form: { palette: 'maya', ...iteration.form },
+      routes: Object.fromEntries(Object.entries(iteration.routes).map(([tier, route]) => [tier, { ...routeStudyDefaults, ...route }])),
+      ...(building.preset === 'tower' ? {
+        connections: { ...iteration.connections, sky: { layout: 'parallel', ...iteration.connections.sky } } } : {}),
     }]));
     return [building.id, { ...building, id: newId(), modelId: referenceId(building.modelId),
       active: iterations.get(building.active).id, iterations: [...iterations.values()], sketches: building.sketches.map(copyReference) }];

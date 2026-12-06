@@ -53,6 +53,12 @@ export const precedents = {
     url: 'https://www.zaha-hadid.com/architecture/port-house/',
     study: 'Facets can express a specific trajectory, with a clear old-to-new transition and supports that have distinct positions.',
   },
+  eight: {
+    name: '8 House',
+    credit: 'BIG · 2010',
+    url: 'https://www.archdaily.com/83307/8-house-big',
+    study: 'An inhabited route links different programmes as it rises. The tower uses the principle in its public balconies and market terrace.',
+  },
 };
 
 export const languages = {

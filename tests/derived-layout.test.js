@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Vector3 } from '../vendor/three.js';
+import { Box3, Vector3 } from '../vendor/three.js';
 import { buildDefaults } from '../build-study.js';
 import { climateDefaults } from '../climate.js';
 import { routeDefaults, towerLinkDefaults } from '../connections.js';
 import { siteCells } from '../design/cells.js';
 import { districtRoutes } from '../design/district-routes.js';
 import { inCell } from '../design/site.js';
+import { point } from '../design/geometry.js';
+import { gradeProfile, publicGradeLimit, routeMetrics } from '../design/routes.js';
 import { applyMaterialStudy, clearMaterialStudy, defaultMaterialStudy } from '../materials.js';
 import { buildModel, disposeModel, presets } from '../models.js';
 import { surveyFor } from '../parcel-layout.js';
@@ -170,7 +172,7 @@ test('route settings affect their geometry and climate assemblies reevaluate aft
   for (const model of [bare, shaded, rotated]) disposeModel(model);
 });
 
-test('an arena tunnel keeps both registered deck heights and carries a lining', () => {
+test('an infeasible arena tunnel falls back to the grade-checked route at the registered heights', () => {
   const detail = buildDefaults();
   detail.crossings.low = 'tunnel';
   const model = buildModel(iteration('arena'), undefined, detail);
@@ -178,10 +180,59 @@ test('an arena tunnel keeps both registered deck heights and carries a lining', 
   const deck = surveyFor('arena').tiers.low;
   assert.equal(route.profile[0], deck.port[1]);
   assert.equal(route.profile.at(-1), deck.exit[1]);
-  assert.ok(model.getObjectByName('Arched tunnel lining'));
+  assert.equal(model.getObjectByName('Arched tunnel lining'), undefined);
+  assert.equal(model.userData.buildMeasurements[2].crossing, 'original');
+  assert.ok(model.userData.buildMeasurements[2].steepest <= publicGradeLimit + 1e-6);
+  assert.match(model.userData.buildMeasurements[2].failure, /Cover and ramp lengths did not fit/);
   assert.ok(model.getObjectByName('Perforated entry screen'));
   assert.ok(model.userData.arenaFit.seats > 0);
   disposeModel(model);
+});
+
+test('public ramps reject excessive rise and preserve level landings at fixed heights', () => {
+  const low = point(0, 0, 0), tooHigh = point(9, 2.7, 0);
+  assert.equal(gradeProfile([low, tooHigh], () => 8), null);
+  const far = point(55, 2.7, 0);
+  const path = gradeProfile([low, far], (_, t) => Math.sin(t * Math.PI) * 12);
+  assert.deepEqual(path[0].toArray(), low.toArray());
+  assert.deepEqual(path.at(-1).toArray(), far.toArray());
+  assert.equal(path[1].y, low.y);
+  assert.equal(path.at(-2).y, far.y);
+  assert.ok(routeMetrics({ points: path }).steepest <= publicGradeLimit + 1e-6);
+});
+
+test('tower studies resolve layout, grade, openings and seasonal programme without moving the tie-ins', () => {
+  const source = iteration('tower');
+  source.form = { palette: 'plan', boundary: 'overhang' };
+  Object.assign(source.params, { towerLean: -12, podiumCut: 58, roofUse: 'walk', crownForm: 'shell', claddingRelief: 36,
+    windowRelief: -32, glazingStyle: 'full', contextEcho: 62 });
+  Object.assign(source.connections.sky, { count: 2, layout: 'cross' });
+  source.research = { encounter: 94, patina: 89 };
+  source.courtyard = { use: 'seasonal', area: 68 };
+  source.climate = { ...climateDefaults, month: 0, wind: 80, shade: 71 };
+  const winter = buildModel(source);
+  const data = winter.userData;
+  assert.ok(data.towerFit.lean.travel[1] < -5);
+  const lanes = data.towerFit.spans.map(({ lane }) => lane);
+  assert.equal(lanes.length, 2);
+  assert.ok(lanes.every(([a, b]) => a * b < 0));
+  assert.ok(lanes[0][0] * lanes[1][0] < 0);
+  assert.ok(data.towerFit.podiumOpenings.some(({ sectors }) => sectors > 0));
+  assert.equal(data.sitePlan.courtyard.use, 'rink');
+  assert.ok(winter.getObjectByName('Rink perimeter boards'));
+  assert.ok(winter.getObjectByName('Clear wind baffle'));
+  assert.ok(winter.getObjectByName('Crown canopy'));
+  assert.ok(data.buildMeasurements.every(({ steepest }) => steepest <= publicGradeLimit + 1e-6));
+  for (const route of data.sitePlan.paths) assert.deepEqual(route.port, surveyFor('tower').tiers[route.tier].port);
+  const mesh = winter.getObjectByName('High network · sampled Maya deck');
+  assert.equal(mesh.material.color.getHexString(), 'ab465b');
+  assert.equal(winter.getObjectByName('Paved approach with surveyed deck junction').material.color.getHexString(), 'ab465b');
+  const summer = buildModel({ ...source, climate: { ...source.climate, month: 6 } });
+  assert.equal(summer.userData.sitePlan.courtyard.use, 'pool');
+  assert.ok(summer.getObjectByName('Swim lane marking'));
+  const maze = buildModel({ ...source, courtyard: { ...source.courtyard, use: 'maze' } });
+  assert.ok(maze.getObjectByName('Low maze hedge'));
+  for (const model of [winter, summer, maze]) disposeModel(model);
 });
 
 test('district links are measured on the registered walking network', () => {
@@ -195,9 +246,38 @@ test('district links are measured on the registered walking network', () => {
   }
 });
 
+test('shell settings reshape preset assemblies while fixed routes retain their grade and scale figures move', () => {
+  const targets = { arena: 'Closed arena saddle shell', casino: 'Civic roof shell with clear gallery landing',
+    tower: 'Continuous occupied podium ring' };
+  for (const [preset, target] of Object.entries(targets)) {
+    const source = iteration(preset);
+    const baseline = buildModel(source);
+    const revised = buildModel({ ...source, params: { ...source.params, shellProfile: 'fold', shellGauge: 60, shellRise: 100 },
+      research: { flow: 90, encounter: 100, patina: 100, threshold: 70 },
+      climate: { ...climateDefaults, shade: 100, wind: 100 } }, undefined, buildDefaults());
+    assert.notDeepEqual(baseline.getObjectByName(target).geometry.attributes.position.array,
+      revised.getObjectByName(target).geometry.attributes.position.array);
+    for (const route of revised.userData.sitePlan.paths) assert.deepEqual(route.port, surveyFor(preset).tiers[route.tier].port);
+    assert.ok(revised.userData.buildMeasurements.every(({ steepest }) => steepest <= publicGradeLimit + 1e-6));
+    if (preset === 'casino') {
+      assert.ok(revised.userData.sitePlan.paths.some(({ plazas, patinaCells }) => plazas > 0 && patinaCells > 0));
+      assert.ok(revised.userData.sitePlan.encounterLinks.length > 0);
+    }
+    const people = revised.getObjectByName('People for scale');
+    assert.ok(people.userData.previewContext && people.children.length >= 2);
+    const person = people.children[0];
+    near(new Box3().setFromObject(person).getSize(new Vector3()).y, 1.70, .05);
+    const before = person.position.clone();
+    people.userData.move(1);
+    near(person.position.distanceTo(before), 1.22, .05);
+    disposeModel(baseline);
+    disposeModel(revised);
+  }
+});
+
 test('finish changes preserve mesh positions and restore the clay model', () => {
   const model = buildModel(iteration('arena'));
-  const target = model.getObjectByName('Pleated canopy skin');
+  const target = model.getObjectByName('Closed arena saddle shell');
   const original = target.material;
   const geometry = target.geometry;
   applyMaterialStudy(model, defaultMaterialStudy('arena'));

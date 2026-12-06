@@ -1,7 +1,7 @@
 export const researchDefaults = { flow: 40, encounter: 35, threshold: 40, patina: 22 };
 export const researchPrinciples = {
-  flow: { label: 'Adaptation / Flow', effect: 'Increases surface continuity. The preset’s roof, folded envelope, or tower taper follows the degree of flow.' },
-  encounter: { label: 'Encounter / Extend', effect: 'Extends the arrival platforms. Path ends widen to give people space to gather and cross.' },
-  threshold: { label: 'Threshold / Carve', effect: 'Increases the contrast between a compressed approach and an open threshold. Through paths clear more of the podium.' },
-  patina: { label: 'Patina', effect: 'Exposes more of the weathered finish at points of contact along the routes.' },
+  flow: { label: 'Adaptation / Flow', effect: 'Changes the sweep of routes and softens the envelope transitions while holding surveyed tie-ins.' },
+  encounter: { label: 'Encounter / Extend', effect: 'Adds gathering terraces and looks for crossings or stairs between nearby routes with usable landings.' },
+  threshold: { label: 'Threshold / Carve', effect: 'Deepens the approach to doorways and changes the exposure and openness of the arrival shell.' },
+  patina: { label: 'Patina', effect: 'Increases wear at thresholds. High values cut irregular cells into screens beside busy gathering areas.' },
 };

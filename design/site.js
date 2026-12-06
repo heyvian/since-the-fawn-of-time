@@ -1,9 +1,12 @@
 import { ShapeUtils, Vector2 } from '../vendor/three.js';
-import { routeDefaults, sites, tiers, towerPrograms, networkPort } from '../connections.js';
+import { networkFinish, routeDefaults, routeUseFor, sites, tiers, towerPrograms, networkPort } from '../connections.js';
 import { surveyFor, surveyedGrade } from '../parcel-layout.js';
 import { siteCells } from './cells.js';
-import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, solid } from './geometry.js';
-import { branchAt, routeMetrics, solveApproach, solveThrough, sweptCrossings } from './routes.js';
+import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, shellBearing, skin, solid, tangent } from './geometry.js';
+import { branchAt, gradeProfile, inside, publicGradeLimit, routeMetrics, solveApproach, solveThrough, sweptCrossings } from './routes.js';
+import { renderRouteProgramme } from './route-programme.js';
+import { renderEncounterLinks } from './public-realm.js';
+import { shellArch } from '../shell-study.js';
 
 export function inCell(x, z, ring, margin = 0) {
   let inRing = false;
@@ -17,6 +20,17 @@ export function inCell(x, z, ring, margin = 0) {
     edge = Math.min(edge, Math.hypot(x - a - dx * t, z - b - dz * t));
   }
   return inRing && (!margin || edge >= margin);
+}
+
+function distanceToCell(q, ring) {
+  let nearest = Infinity;
+  for (let i = 0; i < ring.length; i += 1) {
+    const [x, z] = ring[i], [a, b] = ring[(i + 1) % ring.length];
+    const dx = a - x, dz = b - z;
+    const t = clamp(((q.x - x) * dx + (q.z - z) * dz) / Math.max(.0001, dx * dx + dz * dz), 0, 1);
+    nearest = Math.min(nearest, Math.hypot(q.x - x - dx * t, q.z - z - dz * t));
+  }
+  return nearest;
 }
 
 function extent(rings) {
@@ -50,8 +64,9 @@ export function createSite(type, iteration, params) {
   const groundAllowance = (q) => cells.some(({ ring }) => inCell(q.x, q.z, ring));
   const overhang = iteration.form?.boundary === 'overhang';
   const envelopeAllowance = (q) => groundAllowance(q) || (overhang && q.y > pointAt.y + 4.0 &&
-    cells.some(({ ring }) => ring.some(([x, z]) => Math.hypot(x - q.x, z - q.z) < 5.5)));
-  return { id, survey, cells, a, pose, grade: pointAt.y, dimensions, pointAt, groundAt, traces,
+    cells.some(({ ring }) => distanceToCell(q, ring) < 5.5));
+  const palette = iteration.form?.palette ?? 'maya';
+  return { id, survey, cells, a, pose, grade: pointAt.y, dimensions, pointAt, groundAt, traces, palette,
     ports, outlets, groundAllowance, envelopeAllowance, overhang };
 }
 
@@ -145,7 +160,7 @@ export function renderContext(parent, site, tunnels = []) {
     mesh(root, buffer(positions, indices), 'contextGround', 'Maya terrain · registered grade');
     for (const [key, tier] of Object.entries(source.tiers)) {
       const kind = tiers[key].label;
-      mesh(root, buffer(tier.mesh.positions, tier.mesh.indices), `context${kind}`, `${kind} network · sampled Maya deck`);
+      mesh(root, buffer(tier.mesh.positions, tier.mesh.indices), networkFinish(site.palette, key), `${kind} network · sampled Maya deck`);
     }
     if (source.water.indices.length) mesh(root, buffer(source.water.positions, source.water.indices), 'river', 'Bow River');
   } else {
@@ -159,24 +174,18 @@ export function renderContext(parent, site, tunnels = []) {
 }
 
 function gradeRoute(route, clearance, width, site) {
-  const lengths = route.map(() => 0);
-  for (let i = 1; i < route.length; i += 1) lengths[i] = lengths[i - 1] + horizontalDistance(route[i], route[i - 1]);
-  const total = lengths.at(-1);
-  let low = null;
-  let high = null;
-  const values = route.map((q, i) => {
-    const t = total > .01 ? lengths[i] / total : 0;
-    if (!i || i === route.length - 1) return q.clone();
-    const cover = site.detail.cover / 10 + Math.min(width * .265, 1.55) + .36;
-    const depth = site.groundAt(q.x, q.z) - (clearance + cover + .48) - q.y;
-    const r = q.clone().setY(q.y + (Math.min(-.25, depth)) * Math.sin(Math.PI * t) ** 2);
-    if (r.y + clearance + cover < site.groundAt(r.x, r.z)) {
-      low ??= i;
-      high = i;
+  const cover = site.detail.cover / 10 + Math.min(width * .265, 1.55) + .36;
+  const values = gradeProfile(route, (q) => site.groundAt(q.x, q.z) - clearance - cover - .33);
+  if (!values) return null;
+  let low = 0, high = 0, start = null;
+  for (const [i, q] of values.entries()) {
+    if (q.y + clearance + cover >= site.groundAt(q.x, q.z)) start = null;
+    else {
+      start ??= i;
+      if (i - start > high - low) { low = start; high = i; }
     }
-    return r;
-  });
-  if (low === null || high - low < 3 || routeMetrics({ points: values }).steepest > .26) return null;
+  }
+  if (high - low < 4 || routeMetrics({ points: values }).steepest > publicGradeLimit + 1e-5) return null;
   return { points: values, lo: low, hi: high, openCuts: values.filter((q, i) => (i < low || i > high) &&
     q.y < site.groundAt(q.x, q.z) - .2 && q.y > site.groundAt(q.x, q.z) - clearance) };
 }
@@ -193,9 +202,20 @@ export function layoutNetwork(type, iteration, ctx, plan) {
   for (const [tier, source] of Object.entries(ctx.traces)) {
     const settings = { ...defaults[tier], ...iteration.routes?.[tier] };
     const portalKey = type === 'tower' ? settings.program : tier;
-    const target = tier === 'low' && plan.publicAccess
+    const regular = tier === 'low' && plan.publicAccess
       ? plan.publicAccess(routes.find((route) => route.tier === 'high')?.entry).entry
       : plan.targets[portalKey] ?? plan.targets[tier];
+    const alternative = plan.arrivals?.[settings.landing]?.(tier, portalKey);
+    let target = alternative ?? regular;
+    if (settings.landing === 'ground') {
+      const base = alternative ?? regular;
+      const candidates = base?.candidates ?? (base ? [base] : []);
+      target = { candidates: candidates.map((entry) => {
+        const q = entry.point.clone().addScaledVector(entry.normal, 2.15 + Math.min(7, settings.width) * .52);
+        q.y = ctx.groundAt(q.x, q.z) + .16;
+        return { ...entry, point: q, owner: 'ground', label: 'Ground court' };
+      }).filter(({ point: q }) => ctx.groundAllowance(q) || ctx.survey) };
+    }
     const start = ctx.ports[tier];
     const outlet = ctx.outlets[tier];
     const detail = ctx.detail;
@@ -203,11 +223,14 @@ export function layoutNetwork(type, iteration, ctx, plan) {
     const pattern = settings.pattern;
     const wantsThrough = choice === 'tunnel' || pattern === 'through' ||
       (tier === 'low' && ['arena', 'casino'].includes(type));
+    const { encounter, threshold, flow } = ctx.iteration.research;
     const options = {
       width: tier === 'low' && type === 'arena' ? Math.min(settings.width + .75, ctx.params.passage) : settings.width,
-      sweep: clamp((pattern === 'wrap' || pattern === 'spiral' ? 5.6 : 3.4) + (Math.abs(settings.sweep) + Math.abs(settings.turn ?? 0) * .35) / 18, 2, 10),
+      sweep: clamp((pattern === 'wrap' || pattern === 'spiral' ? 5.6 : 3.4) + (Math.abs(settings.sweep) + Math.abs(settings.turn ?? 0) * .35) / 18
+        + (flow - 40) * .053, 1.4, 14),
       orbit: (pattern === 'spiral' ? 1.25 : pattern === 'wrap' ? .65 : 0) * (settings.turn ?? 0) / 100,
-      signedSweep: settings.sweep / 65,
+      signedSweep: settings.sweep / 65 * (.54 + flow / 86),
+      threshold, encounter,
       preference: ctx.environment.preference, siteCenter: ctx.pointAt,
       groundAt: ctx.groundAt, mode: choice === 'elevated' || settings.mode === 'bridge' ? 'elevated' : settings.mode,
       followGrade: tier === 'low' && (type === 'tower' || type === 'casino')
@@ -218,27 +241,28 @@ export function layoutNetwork(type, iteration, ctx, plan) {
     // post-fit bend or a movement of the network anchor.
     if (target?.candidates && settings.bearing) {
       const heading = settings.bearing * Math.PI / 180;
-      const desired = target.candidates[0].normal;
+      const desired = target.candidates[0]?.normal ?? point(1, 0, 0);
       const direction = point(desired.x * Math.cos(heading) - desired.z * Math.sin(heading), 0,
         desired.x * Math.sin(heading) + desired.z * Math.cos(heading));
-      target.candidates = target.candidates.map((port) => ({ ...port, alignment: (1 - port.normal.dot(direction)) * 12 }));
+      target = { candidates: target.candidates.map((port) => ({ ...port, alignment: port.alignment + (1 - port.normal.dot(direction)) * 12 })) };
     }
+    if (target?.candidates?.length === 0) target = null;
     let main;
     let branch;
     let failure;
     if (wantsThrough) {
       main = solveThrough(start, outlet, plan.obstacles, options, plan.court);
       if (!main) failure = 'The through alignment did not clear the massing; an exterior arrival was tested instead.';
-      else if (target && (tier !== 'low' || type !== 'arena')) {
+      else if (target && (tier !== 'low' || type !== 'arena' || settings.landing !== 'auto')) {
         branch = branchAt(main, target, plan.obstacles, { ...options, width: Math.min(3.2, options.width) });
         if (branch && sweptCrossings(branch.points, () => branch.width, plan.obstacles, branch.entry.owner).length) branch = null;
-        if (!branch) failure = 'The public through-way fits. The branch to this programme could not clear the adjacent masses.';
+        if (!branch) failure = 'The public through-way fits. The branch needs a longer run or a different landing with the 1:12 grade limit.';
       }
     }
     const approach = !main && target ? solveApproach(start, target, plan.obstacles, options) : null;
     if (!main && !approach) {
       routes.push({ tier, source, settings, start, outlet: wantsThrough ? outlet : null, points: [], width: options.width,
-        failure: 'No protected route fit at this width and angle. The network port remains fixed; the model leaves the connection unbuilt.' });
+        failure: 'No clear route fit this landing with a 1:12 grade limit and level landings. Try a lower arrival or a longer route.' });
       continue;
     }
     const path = main ?? approach.points;
@@ -255,7 +279,7 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       tunnel = gradeRoute(path, options.clearance, options.width, ctx);
       if (tunnel) {
         points = tunnel.points;
-        if (branch && Math.abs(points[branch.startIndex].y - branch.points[0].y) > .025) {
+        if (branch && !points.some((q) => q.distanceTo(branch.points[0]) < .025)) {
           branch = null;
           failure = 'The covered route meets both network ports. The surface programme branch needs a separate vertical connection.';
         }
@@ -267,8 +291,10 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       entry.width = approach?.width ?? branch.width;
       entry.program = entry.label ?? (type === 'tower' ? towerPrograms[portalKey] : tier === 'high' ? 'Primary public threshold' : 'Secondary entrance');
       entry.tier = tier;
+      entry.landing = settings.landing === 'auto'
+        ? entry.owner === 'podium' ? 'balcony' : entry.owner ? 'interior' : 'ground' : settings.landing;
     }
-    routes.push({ tier, source, settings, start, outlet: main ? outlet : null, points, width: approach?.width ?? options.width,
+    routes.push({ tier, source, settings, use: routeUseFor(type, tier, settings), start, outlet: main ? outlet : null, points, width: approach?.width ?? options.width,
       through: Boolean(main), entry, branch, failure, tunnel, choice, nominal: source.width, ...routeMetrics({ points }) });
   }
   return routes;
@@ -381,14 +407,21 @@ function deckContact(registered, end, direction, across, width) {
   return null;
 }
 
-function integratedDeck(parent, route, depth, finish) {
+function integratedDeck(parent, route, depth, finish, ctx) {
   const { points, source } = route;
   const last = points.length - 1;
-  const section = ([a, b]) => [a, b, b.clone().setY(b.y - depth), a.clone().setY(a.y - depth)];
+  const section = ([a, b]) => [a, b, ...[1, .75, .5, .25, 0].map((u) => {
+    const q = a.clone().lerp(b, u);
+    return q.setY(q.y - depth * .63 - ctx.shell.gauge * .38
+      - depth * .42 * ctx.shell.rise * shellArch(ctx.shell, 2 * u - 1));
+  })];
   const rows = points.map((q, i) => {
     const across = lateral(points, i);
     const width = adjustedWidth(route, i / last);
-    return section([q.clone().addScaledVector(across, -width / 2), q.clone().addScaledVector(across, width / 2)]);
+    const begin = Math.max(0, 1 - i / 5);
+    const end = route.through ? Math.max(0, 1 - (last - i) / 5) : 0;
+    const pavement = q.clone().setY(q.y + (source.registered ? .019 * Math.max(begin, end) : 0));
+    return section([pavement.clone().addScaledVector(across, -width / 2), pavement.clone().addScaledVector(across, width / 2)]);
   });
   if (source.registered) {
     const inside = points[Math.min(last, 2)].clone().sub(points[0]).setY(0).normalize();
@@ -419,17 +452,54 @@ function integratedDeck(parent, route, depth, finish) {
   solid(parent, rows, finish, route.through ? 'Public passage merged with the district decks' : 'Paved approach with surveyed deck junction');
 }
 
+function promenadeRails(parent, route, routes, ctx) {
+  const { points } = route;
+  const others = routes.flatMap((r) => r === route ? [r.branch].filter(Boolean) : [r, r.branch].filter(Boolean));
+  for (const sign of [-1, 1]) {
+    const sections = points.map((q, i) => {
+      const width = adjustedWidth(route, i / (points.length - 1));
+      const side = lateral(points, i).multiplyScalar(sign);
+      return q.clone().addScaledVector(side, Math.max(.5, width / 2 - .14));
+    });
+    const safe = sections.map((q, i) => i > 3 && i < points.length - 4
+      && q.y - ctx.groundAt(q.x, q.z) > .80
+      && !ctx.obstacles.some(({ polygon, from, to }) => q.y + 1.12 > from && q.y < to && inside(q, polygon, -.16))
+      && !others.some((path) => path.points.some((p) => Math.abs(p.y - q.y) < .35 && horizontalDistance(p, q) < path.width * .55 + .45)));
+    const host = group(parent, 'Continuous pedestrian edge and guard');
+    let span = 0;
+    for (let i = 1; i < sections.length; i += 1) {
+      if (!safe[i - 1] || !safe[i]) { span = 0; continue; }
+      const a = sections[i - 1], b = sections[i];
+      const head = (q) => q.clone().setY(q.y + 1.10);
+      beam(host, head(a), head(b), .056, 'shade', '1.10 m promenade handrail', 5);
+      if (!span || span > 2.30) {
+        beam(host, a, head(a), .055, 'shade', 'Guard upright', 4);
+        span = 0;
+      }
+      if (!safe[i + 1]) beam(host, b, head(b), .055, 'shade', 'Guard end post', 4);
+      span += horizontalDistance(a, b);
+    }
+  }
+}
+
 export function renderNetwork(parent, routes, ctx) {
   const root = group(parent, 'Fixed site routes and thresholds');
+  ctx.socialLinks = renderEncounterLinks(root, routes, ctx, (tier) => networkFinish(ctx.palette, tier));
   for (const route of routes) {
     if (!route.points.length) continue;
     const host = group(root, `${tiers[route.tier].label} · ${route.source.label}`);
     const depth = ctx.detail ? ctx.detail.depth / 100 : .31;
-    integratedDeck(host, route, depth, route.tier === 'high' ? 'path' : route.tier === 'moderate' ? 'edge' : 'ground');
+    const finish = networkFinish(ctx.palette, route.tier);
+    integratedDeck(host, route, depth, finish, ctx);
     if (route.branch) {
       const width = (t) => route.branch.width * mix(1.23, 1, Math.min(1, t * 5));
-      deck(host, route.branch.points, width, depth, 'path', 'Public branch to programme');
+      // A shallow crown at the common paving seam keeps the two display skins
+      // from occupying the same plane where the branch meets the main walk.
+      const blend = route.branch.points.map((q, i) => q.clone().setY(q.y + Math.max(0, 1 - i / 5) * .026));
+      deck(host, blend, width, depth, finish, 'Public branch to programme');
     }
+    renderRouteProgramme(host, route, routes, ctx, (t) => adjustedWidth(route, t), finish);
+    if (!route.tunnel) promenadeRails(host, route, routes, ctx);
     if (route.tunnel) lining(host, route, ctx.detail);
     else if (route.settings.mode === 'fabric') routeCanopy(host, route);
     if (!route.tunnel) {
@@ -444,7 +514,8 @@ export function renderNetwork(parent, routes, ctx) {
         const clashes = routes.some((other) => other !== route && other.points.some((p) => p.y > base && p.y < q.y - .45
           && horizontalDistance(p, q) < other.width * .50 + .45));
         if (clashes) continue;
-        beam(host, q.clone().setY(base), q.clone().setY(q.y - depth * .6), (ctx.detail?.column ?? 48) / 100, 'shade', 'Bearing to graded site', 8);
+        shellBearing(host, q.clone().setY(base), q.clone().setY(q.y - depth * .60), tangent(route.points, i),
+          (ctx.detail?.column ?? 58) / 100, ctx.shell, 'Flared path bearing to graded site');
       }
     }
     if (ctx.iteration.research?.patina > 0 && route.entry) {

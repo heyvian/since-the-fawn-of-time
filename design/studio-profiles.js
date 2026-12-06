@@ -37,7 +37,8 @@ export function terraceRing(p, factor, y) {
   return Array.from({ length: n }, (_, i) => {
     const a = i * tau / n;
     const c = Math.cos(a), s = Math.sin(a);
-    const lobe = 1 + (.024 + p.lobe * .0008) * Math.cos(3 * a - .44);
+    const lobe = 1 + (.024 + p.lobe * .0008) * Math.cos(3 * a - .44)
+      + (p.contextEcho ?? 0) * .00063 * Math.cos(2 * a - .51);
     return point(Math.sign(c) * Math.abs(c) ** exponent * p.width * .49 * factor * lobe,
       y, Math.sign(s) * Math.abs(s) ** exponent * p.depth * .49 * factor * lobe);
   });

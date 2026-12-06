@@ -9,14 +9,27 @@ export function environmentFor(values, angle, form) {
   const horizontal = sun.clone().setY(0).normalize();
   const local = (q) => point(q.x * Math.cos(angle) + q.z * Math.sin(angle), q.y, -q.x * Math.sin(angle) + q.z * Math.cos(angle));
   const windLocal = local(wind);
+  const sunLocal = local(horizontal);
   const windWeight = (.19 + settings.wind / 100 * .81) * clamp(climate.windSpeed / 17, .35, 1.25);
   const alignment = Math.atan2(windLocal.z, windLocal.x);
   const windYaw = Math.sin(alignment * 2) * windWeight * (form.sanctuary === 'vented' ? .28 : -.19);
   const enclosure = settings.enclosure / 100 * clamp((15 - climate.temperature) / 24, 0, 1);
   const desired = horizontal.clone().multiplyScalar(settings.sunRoute / 100)
     .addScaledVector(wind, -settings.windRoute / 100);
-  return { settings, climate, sun, horizontal, wind, windLocal, windWeight, windYaw, enclosure,
+  return { settings, climate, sun, horizontal, wind, windLocal, sunLocal, windWeight, windYaw, enclosure,
     preference: { direction: desired.clone().normalize(), amount: Math.min(1, desired.length()) } };
+}
+
+export function climateProfile(q, environment, amount) {
+  const direction = q.clone().setY(0).normalize();
+  const { settings, windLocal, sunLocal, sun, enclosure } = environment;
+  const sunlight = sun.y > .04 ? Math.max(0, direction.dot(sunLocal)) : 0;
+  const gust = direction.dot(windLocal);
+  const shade = settings.shade / 100 * sunlight;
+  const lee = settings.wind / 100 * Math.max(0, -gust);
+  const windward = settings.wind / 100 * Math.max(0, gust);
+  const edge = amount * (shade * .78 + lee * .47 - windward * .31 + enclosure * .16);
+  return q.clone().addScaledVector(direction, edge);
 }
 
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -59,7 +72,8 @@ export function renderEnvironment(parent, panels, routes, ctx) {
   for (const route of routes) {
     if (route.points.length < 5 || !route.entry) continue;
     const gate = route.entry;
-    if (settings.shade && gate.normal.dot(e.horizontal) > .28 && e.sun.y > 0) {
+    const formed = ['shell', 'lobby', 'colonnade'].includes(route.entrance);
+    if (!formed && settings.shade && gate.normal.dot(e.horizontal) > .28 && e.sun.y > 0) {
       const publicShade = group(roof, 'Sunward arrival canopy');
       const depth = mix(.9, 4.2, settings.shade / 100);
       const half = route.width * .51;
@@ -71,7 +85,7 @@ export function renderEnvironment(parent, panels, routes, ctx) {
         visors += 1;
       }
     }
-    if (settings.wind && gate.normal.dot(e.wind) > .25) {
+    if (!formed && settings.wind && gate.normal.dot(e.wind) > .25) {
       const weather = group(roof, 'Windward sheltered threshold');
       const side = gate.tangent.clone().multiplyScalar(e.wind.dot(gate.tangent) < 0 ? -1 : 1);
       const n = Math.max(2, Math.round((3 + e.windWeight * 8) * (1 - settings.porosity / 115)));
@@ -87,7 +101,7 @@ export function renderEnvironment(parent, panels, routes, ctx) {
         winds.add(sector(gate.normal));
       }
     }
-    if (e.enclosure > .025 && gate.owner) {
+    if (!formed && e.enclosure > .025 && gate.owner) {
       const weather = group(roof, 'Seasonal threshold vestibule');
       const length = .55 + e.enclosure * 2.0;
       for (const sign of [-1, 1]) {

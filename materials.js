@@ -64,7 +64,7 @@ function meshZone(mesh, finish) {
   if (finish === 'patina') return 'patina';
   if (finish === 'sail') return 'canopy';
   if (mesh.userData.finishes) return finish === 'edge' ? 'canopy' : 'circulation';
-  if (['water', 'ice', 'green'].includes(finish)) return null;
+  if (['water', 'poolBlue', 'laneBlue', 'rinkRed', 'ice', 'green'].includes(finish)) return null;
   const ancestry = [];
   for (let item = mesh; item; item = item.parent) ancestry.push(item.name);
   const names = ancestry.join('/');
@@ -126,7 +126,7 @@ export function applyMaterialStudy(model, study) {
   const originals = new Map();
   const materials = new Map();
   model.traverse((mesh) => {
-    if (!mesh.isMesh || mesh.userData.previewContext) return;
+    if (!mesh.isMesh || mesh.userData.previewContext || mesh.userData.networkColour || mesh.userData.keepMaterial) return;
     function apply(key, original) {
       const zone = meshZone(mesh, key);
       const finish = zone && finishCatalog[study.zones[zone]];

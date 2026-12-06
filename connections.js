@@ -20,17 +20,63 @@ export const towerPrograms = {
   commercial: 'Commercial podium', amenities: 'Shared amenities', residential: 'Residential lobby',
 };
 export const courtyardPrograms = {
-  terrace: 'Flexible public terrace', pool: 'Summer swimming pool', rink: 'Winter ice rink', garden: 'Shared garden',
+  seasonal: 'Summer pool / winter rink', terrace: 'Flexible public terrace', pool: 'Summer swimming pool', rink: 'Winter ice rink',
+  garden: 'Shared garden', maze: 'Network courtyard maze',
 };
+export const routeUses = {
+  auto: 'From the building brief', arrival: 'Event arrival', promenade: 'Public promenade', market: 'Market walk',
+  cycle: 'Cycle and neighbourhood link', quiet: 'Quiet residential walk',
+};
+export const routeLandings = { auto: 'From the building brief', balcony: 'Balcony or upper terrace',
+  interior: 'Direct building entry', ground: 'Ground court' };
+export const entranceForms = { auto: 'Explore compatible forms', shell: 'Shell awning', arch: 'Arched threshold',
+  lobby: 'Glazed arrival lobby', colonnade: 'Columned entrance', terrace: 'Open landing', plain: 'Paving only' };
+export const routeStudyDefaults = { use: 'auto', landing: 'auto', entrance: 'auto', variation: 0, furnishings: 56 };
+export const bridgeLayouts = { parallel: 'Parallel', cross: 'Criss-cross in plan', staggered: 'Parallel, alternating sides' };
+export const reliefPatterns = { even: 'Even', random: 'Seeded random', top: 'Stronger near the top', bottom: 'Stronger near the base' };
+export const glazingStyles = { original: 'Original glazing', full: 'Floor-to-ceiling glass', framed: 'Deep frames' };
+export const roofUses = { plain: 'Roof terrace', patio: 'Public patio', walk: 'Roof walk' };
+export const crownForms = { blade: 'Sloped blade', ribbon: 'Curved crown', shell: 'Vaulted shell crown', visor: 'Cantilevered hat', split: 'Split fins' };
+export const towerStudyDefaults = { towerLean: 0, podiumCut: 0, cutBearing: 0,
+  claddingRelief: 0, claddingPattern: 'even', windowRelief: 0, windowPattern: 'even', glazingStyle: 'original',
+  roofUse: 'plain', crownForm: 'blade', roofWind: 50, contextEcho: 0 };
+export const networkPalettes = {
+  maya: { label: 'Maya source colours', high: '#6879ad', moderate: '#adbfe4', low: '#fffefa' },
+  plan: { label: 'Studio plan colours', high: '#ab465b', moderate: '#63559e', low: '#3c7f75' },
+};
+export const networkColour = (palette, tier) => (networkPalettes[palette] ?? networkPalettes.maya)[tier];
+export const networkFinish = (palette, tier) => `${Object.hasOwn(networkPalettes, palette) ? palette : 'maya'}-${tier}`;
+export function courtyardUse(choice, month = 6) {
+  return choice === 'seasonal' ? (month >= 4 && month <= 8 ? 'pool' : 'rink') : choice;
+}
+export function routeUseFor(preset, tier, settings) {
+  if (settings.use !== 'auto') return settings.use;
+  if (preset === 'tower') return { commercial: 'market', amenities: 'promenade', residential: 'quiet' }[settings.program] ?? 'promenade';
+  if (preset === 'arena') return { high: 'arrival', moderate: 'promenade', low: 'cycle' }[tier];
+  if (preset === 'casino') return tier === 'high' ? 'promenade' : tier === 'moderate' ? 'arrival' : 'quiet';
+  return tier === 'low' ? 'quiet' : 'promenade';
+}
+
+export function entranceOptions(landing, use, width) {
+  const order = {
+    market: ['shell', 'lobby', 'colonnade', 'arch', 'terrace'],
+    arrival: ['arch', 'shell', 'lobby', 'colonnade', 'terrace'],
+    promenade: ['colonnade', 'shell', 'terrace', 'arch', 'lobby'],
+    cycle: ['arch', 'shell', 'terrace'],
+    quiet: ['terrace', 'arch', 'shell', 'colonnade'],
+  };
+  return (order[use] ?? order.promenade).filter((family) => (family !== 'lobby' || (width >= 5 && landing !== 'ground'))
+    && (family !== 'colonnade' || width >= 3.5));
+}
 export const linkLabels = { sky: 'Skybridges', roof: 'Roof connection' };
 export const tiers = {
-  high: { label: 'High', color: '#5479ab' },
-  moderate: { label: 'Moderate', color: '#459b9f' },
-  low: { label: 'Low', color: '#91aca0' },
+  high: { label: 'High', color: networkPalettes.maya.high },
+  moderate: { label: 'Moderate', color: networkPalettes.maya.moderate },
+  low: { label: 'Low', color: networkPalettes.maya.low },
 };
 
 export const towerLinkDefaults = {
-  sky: { mode: 'rigid', count: 2, level: 36, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
+  sky: { mode: 'rigid', layout: 'parallel', count: 2, level: 36, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
   roof: { mode: 'off', width: 5.5, sweep: 33, perimeter: 86, crown: 5, tension: 66, pressure: 65, sag: 20 },
 };
 
@@ -82,6 +128,7 @@ export const sites = {
 
 export function routeDefaults(site) {
   return Object.fromEntries(Object.entries(sites[site].traces).map(([tier, trace]) => [tier, {
+    ...routeStudyDefaults,
     mode: trace.mode, pattern: trace.pattern ?? 'direct', program: trace.program, turn: 45,
     width: trace.width, elevation: trace.elevation, gradeBias: 0, sweep: trace.sweep, bearing: 0,
     crown: 3, tension: 60, pressure: 28, sag: 25,

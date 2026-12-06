@@ -110,7 +110,8 @@ export function createViewer() {
     }
     const aspect = width / height;
     const padding = thumbnail ? 1.02 : 1.08;
-    const half = Math.max(vertical, horizontal / aspect) * padding / view.zoom;
+    const { x: side = 0, y: end = 0 } = options.inset ?? {};
+    const half = Math.max(vertical / (1 - 2 * end), horizontal / (aspect * (1 - 2 * side))) * padding / view.zoom;
     // Pan is stored in camera-plane units relative to the fitted view height.
     const fittedHeight = 2 * half * view.zoom;
     const shiftX = (view.panX ?? 0) * fittedHeight;
@@ -131,6 +132,8 @@ export function createViewer() {
     key.shadow.camera.updateProjectionMatrix();
 
     let lines;
+    const people = model.getObjectByName('People for scale');
+    if (people) people.visible = Boolean(options.people) && options.cut === undefined;
     const contextGroup = model.getObjectByName('Surrounding site');
     const contextVisible = contextGroup?.visible;
     if (options.cut !== undefined) {

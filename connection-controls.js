@@ -1,5 +1,7 @@
-import { approachSettings, courtyardPrograms, linkForms, linkLabels, routeForms, routePatterns, shapeSettings,
+import { approachSettings, bridgeLayouts, courtyardPrograms, entranceForms, entranceOptions, linkForms, linkLabels,
+  networkColour, routeForms, routeLandings, routePatterns, routeUseFor, routeUses, shapeSettings,
   showShapeSetting, sites, skySettings, tiers, towerPrograms } from './connections.js';
+import { surveyedSites } from './site-survey.js';
 
 function selectField(id, name, choices, value, onChange) {
   const row = document.createElement('div');
@@ -62,6 +64,10 @@ export function renderConnectionControls(iteration, slider, changed) {
           : 'A continuous deck, glazed walls and roof join both landings. The structural form shapes the roof and edge framing.';
         caption.hidden = !caption.textContent;
         if (settings.mode === 'off') return;
+        if (key === 'sky') fields.append(selectField('sky-layout', 'Bridge layout', bridgeLayouts, settings.layout, (value) => {
+          settings.layout = value;
+          changed(true);
+        }));
         const controls = key === 'sky' ? [...skySettings, ...shapeSettings] : shapeSettings;
         for (const spec of controls) {
           const [property] = spec;
@@ -89,6 +95,8 @@ export function renderConnectionControls(iteration, slider, changed) {
         changed(true);
       }),
       slider('courtyard', ['area', 'Activity area', 25, 100, '%'], programme, () => changed(false)),
+      slider('courtyard', ['podiumCut', 'Open the podium wrap', 0, 65, '%'], iteration.params, () => changed(false)),
+      slider('courtyard', ['cutBearing', 'Opening direction', -180, 180, '°'], iteration.params, () => changed(false)),
     );
     panels.push(courtyard.panel);
     replacePanels(towerHost, panels);
@@ -99,7 +107,8 @@ export function renderConnectionControls(iteration, slider, changed) {
   const site = sites[iteration.site];
   document.querySelector('#site-name').textContent = site.name;
   const panels = Object.entries(iteration.routes).map(([key, settings]) => {
-    const { panel, fields } = inspector(`route-${key}`, `${tiers[key].label} network`, `${site.traces[key].label} · Fixed site-network tie-in`, tiers[key].color);
+    const { panel, fields } = inspector(`route-${key}`, `${tiers[key].label} network`, `${site.traces[key].label} · Fixed site-network tie-in`,
+      networkColour(iteration.form.palette, key));
     const prefix = `route-${key}`;
     function select(property, label, choices) {
       const id = `${prefix}-${property}`;
@@ -115,6 +124,15 @@ export function renderConnectionControls(iteration, slider, changed) {
       if (settings.mode === 'off') return;
       fields.append(select('pattern', 'Path shape', routePatterns));
       if (iteration.preset === 'tower') fields.append(select('program', 'Destination', towerPrograms));
+      fields.append(select('landing', 'Where it meets', iteration.preset === 'imported'
+        ? { auto: routeLandings.auto, interior: routeLandings.interior, ground: routeLandings.ground } : routeLandings));
+      fields.append(select('use', 'Path use', routeUses));
+      const compatible = entranceOptions(settings.landing, routeUseFor(iteration.preset, key, settings), settings.width);
+      const shown = Object.fromEntries(['auto', ...compatible, 'plain'].map((family) => [family, entranceForms[family]]));
+      if (!Object.hasOwn(shown, settings.entrance)) shown[settings.entrance] = entranceForms[settings.entrance] + ' · fit dependent';
+      fields.append(select('entrance', 'Entrance form', shown));
+      if (settings.entrance !== 'plain') fields.append(slider(prefix, ['variation', 'Entrance variation', 0, 12, ''], settings, () => changed(false)));
+      fields.append(slider(prefix, ['furnishings', 'Terraces and furnishings', 0, 100, '%'], settings, () => changed(false)));
       const controls = settings.mode === 'fabric' ? [...approachSettings, ...shapeSettings.slice(2)] : approachSettings;
       for (const spec of controls) {
         if (spec[0] === 'turn' && !['wrap', 'spiral'].includes(settings.pattern)) continue;
@@ -160,17 +178,23 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
   context.stroke();
   context.restore();
 
+  const survey = surveyedSites[plan.district];
+  if (survey) paintDeckPlan(context, survey, plan.palette, pixel);
   if (plan.courtyard) {
-    const { x, z, width, depth, use } = plan.courtyard;
+    const { x, z, width, depth, use, ring } = plan.courtyard;
     const fills = { terrace: '#d9c8af', pool: '#84b8c0', rink: '#c4e0e6', garden: '#9eaa8d' };
     context.fillStyle = fills[use];
     context.beginPath();
-    context.ellipse(...pixel([x, z]), width * scale / 2, depth * scale / 2, 0, 0, Math.PI * 2);
+    if (ring) {
+      ring.forEach((q, i) => i ? context.lineTo(...pixel(q)) : context.moveTo(...pixel(q)));
+      context.closePath();
+    } else context.ellipse(...pixel([x, z]), width * scale / 2, depth * scale / 2, 0, 0, Math.PI * 2);
     context.fill();
   }
   for (const { tier, points, mode, landing } of plan.paths) {
-    context.strokeStyle = tiers[tier].color;
-    context.fillStyle = tiers[tier].color;
+    const colour = networkColour(plan.palette, tier);
+    context.strokeStyle = colour;
+    context.fillStyle = colour;
     context.globalAlpha = mode === 'off' ? .45 : 1;
     context.lineJoin = 'round';
     context.lineCap = 'round';
@@ -181,6 +205,12 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
       if (i === 0) context.moveTo(...pixel(point));
       else context.lineTo(...pixel(point));
     }
+    const line = context.lineWidth;
+    context.strokeStyle = '#6e685a';
+    context.lineWidth = line + 2;
+    context.stroke();
+    context.lineWidth = line;
+    context.strokeStyle = colour;
     context.stroke();
     if (mode === 'off' || !landing || !points.length) continue;
     context.beginPath();
@@ -194,4 +224,22 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
     }
   }
   context.globalAlpha = 1;
+}
+
+export function paintDeckPlan(context, survey, palette, project, shift = [0, 0]) {
+  for (const tier of ['low', 'moderate', 'high']) {
+    const { positions, indices } = survey.tiers[tier].mesh;
+    context.fillStyle = networkColour(palette, tier);
+    context.beginPath();
+    for (let i = 0; i < indices.length; i += 3) {
+      for (let j = 0; j < 3; j += 1) {
+        const k = indices[i + j] * 3;
+        const p = project([positions[k] + shift[0], positions[k + 2] + shift[1]]);
+        if (j === 0) context.moveTo(...p);
+        else context.lineTo(...p);
+      }
+      context.closePath();
+    }
+    context.fill();
+  }
 }

@@ -1,7 +1,8 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { sites } from './connections.js';
+import { crownForms, glazingStyles, networkPalettes, reliefPatterns, roofUses, sites } from './connections.js';
 import { climateAt, climateControls, climateSource, months } from './climate.js';
 import { researchPrinciples } from './research.js';
+import { shellProfiles, shellSliders } from './shell-study.js';
 import { openStudyDrawings } from './study-drawings.js';
 import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog } from './materials.js';
 import { renderMaterialControls } from './material-controls.js';
@@ -361,6 +362,14 @@ function renderFormBrief(iteration, changed) {
   host.append(selectField('form-language', 'Form language', Object.fromEntries(Object.entries(languages).map(([key, { label }]) => [key, label])),
     p.language, (language) => { p.language = language; describe(); changed(true); }), sources);
   describe();
+  const shells = document.createElement('details');
+  shells.className = 'inspector-item';
+  const shellHeading = document.createElement('summary');
+  shellHeading.textContent = 'Shell geometry';
+  shells.append(shellHeading, selectField('shell-profile', 'Shell section', shellProfiles, p.shellProfile,
+    (value) => { p.shellProfile = value; changed(true); }));
+  for (const spec of shellSliders) shells.append(sliderRow('form-shell', spec, p, () => changed(false)));
+  host.append(shells);
   if (!brief) return;
   const title = document.createElement('h3');
   title.textContent = brief.heading;
@@ -370,12 +379,40 @@ function renderFormBrief(iteration, changed) {
     changed(true);
   }));
   for (const spec of brief.settings) host.append(sliderRow('critique', spec, p, () => changed(false)));
+  if (iteration.preset === 'tower') {
+    function study(title, fields) {
+      const panel = document.createElement('details');
+      panel.className = 'inspector-item';
+      const heading = document.createElement('summary');
+      heading.textContent = title;
+      panel.append(heading, ...fields);
+      host.append(panel);
+    }
+    const choose = (key, label, choices) =>
+      selectField(`envelope-${key}`, label, choices, p[key], (value) => { p[key] = value; changed(true); });
+    const tune = (spec) => sliderRow('envelope', spec, p, () => changed(false));
+    study('Façade and glazing', [
+      tune(['claddingRelief', 'Cladding bevel · recess ↔ emboss', -60, 60, 'cm']),
+      choose('claddingPattern', 'Cladding relief pattern', reliefPatterns),
+      tune(['windowRelief', 'Glazing setback · recess ↔ project', -60, 60, 'cm']),
+      choose('windowPattern', 'Glazing relief pattern', reliefPatterns),
+      choose('glazingStyle', 'Glazing and frames', glazingStyles),
+    ]);
+    study('Roof and crown', [
+      choose('roofUse', 'Roof use', roofUses),
+      choose('crownForm', 'Crown form', crownForms),
+      tune(['roofWind', 'Wind screen coverage', 0, 100, '%']),
+    ]);
+  }
 }
 
 function renderSitePlacement(iteration, changed) {
   const host = $('#site-placement');
   host.replaceChildren();
   host.append(sliderRow('placement', ['rotation', 'Rotate building on site', -90, 90, '°'], iteration.form, () => changed(false)));
+  const palettes = Object.fromEntries(Object.entries(networkPalettes).map(([key, { label }]) => [key, label]));
+  host.append(selectField('network-palette', 'Network colours', palettes, iteration.form.palette,
+    (value) => { iteration.form.palette = value; renderConnectionControls(iteration, sliderRow, changed); changed(true); }));
   if (iteration.preset !== 'imported') {
     host.append(selectField('placement-boundary', 'Cell fit', { fit: 'Fit to registered cell', overhang: 'Test upper-level overhang' },
       iteration.form.boundary, (value) => { iteration.form.boundary = value; changed(true); }));
@@ -410,6 +447,11 @@ function renderFitStudy(model) {
     host.append(line, context);
     if (data.towerFit) {
       const report = data.towerFit;
+      if (report.lean.requested) {
+        const line = document.createElement('p');
+        line.textContent = `${Math.abs(report.lean.degrees).toFixed(1)}° resolved ${report.lean.degrees >= 0 ? 'inward' : 'outward'} lean · ${Math.abs(report.lean.travel.at(-1)).toFixed(1)} m at higher roof`;
+        host.append(line);
+      }
       const tower = document.createElement('p');
       const fitted = report.spans.filter(({ type }) => type === 'sky').length;
       tower.textContent = `${report.floors.join(' / ')} tower levels · ${report.pitch.toFixed(1)} m floor-to-floor · ${fitted}/${report.requested} requested skybridges fit`;
@@ -466,7 +508,7 @@ function renderModeSettings() {
       queue(iteration, true);
       scheduleSave();
     });
-    renderBuildReadout(cards.get(iteration.id)?.model?.userData.buildMeasurements);
+    renderBuildReadout(cards.get(iteration.id)?.model?.userData);
   }
 }
 
@@ -579,7 +621,7 @@ function refreshModel(card) {
     paintMaterials(card);
   }
   card.element.querySelector('.drawings-button').disabled = !card.model;
-  if (iteration === active() && state.mode === 'build') renderBuildReadout(card.model?.userData.buildMeasurements);
+  if (iteration === active() && state.mode === 'build') renderBuildReadout(card.model?.userData);
   if (iteration === active()) {
     drawSitePlan(card.model?.userData.sitePlan);
     renderFitStudy(card.model);
@@ -610,7 +652,7 @@ function queue(iteration, geometry = false, appearance = false) {
         entry.dirty = false;
       } else if (entry.appearanceDirty) paintMaterials(entry);
       entry.appearanceDirty = false;
-      const projection = viewer?.draw(entry.canvas, entry.model, entry.iteration.view);
+      const projection = viewer?.draw(entry.canvas, entry.model, entry.iteration.view, false, { people: true });
       const scale = entry.element.querySelector('.viewport-scale');
       if (projection) {
         const pixels = entry.canvas.clientWidth / entry.canvas.width / projection.unitsPerPixel;
@@ -623,6 +665,26 @@ function queue(iteration, geometry = false, appearance = false) {
     drawQueue.clear();
   });
 }
+
+let peopleTimer;
+function animatePeople() {
+  if (peopleTimer) return;
+  peopleTimer = setTimeout(() => {
+    peopleTimer = undefined;
+    const visible = [...cards.values()].filter(({ element, canvas, iteration, model }) =>
+      iteration.peopleFlow && model && element.isConnected && canvas.clientWidth && canvas.clientHeight);
+    if (!visible.length || document.hidden) return;
+    if (!document.querySelector('dialog[open]')) {
+      const time = performance.now() / 1000;
+      for (const card of visible) {
+        card.model.getObjectByName('People for scale').userData.move(time);
+        queue(card.iteration);
+      }
+    }
+    animatePeople();
+  }, 100);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) animatePeople(); });
 
 function setView(iteration, view) {
   const targets = state.linked && state.compare ? concept().iterations : [iteration];
@@ -753,10 +815,19 @@ function makeCard(iteration) {
     </footer>
     <div class="iteration-tools">
       <button class="text-button drawings-button" type="button" aria-haspopup="dialog">Annotated drawings</button>
+      <button class="text-button people-button" type="button" aria-pressed="${Boolean(iteration.peopleFlow)}" title="Animate 1.70 m scale figures">People flow</button>
       <span class="finish-caption" hidden><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-study-name"></span></span>
     </div>`;
   const canvas = element.querySelector('canvas');
   const card = { element, canvas, iteration };
+  const people = element.querySelector('.people-button');
+  people.onclick = () => {
+    iteration.peopleFlow = !iteration.peopleFlow;
+    people.setAttribute('aria-pressed', String(iteration.peopleFlow));
+    if (iteration.peopleFlow) animatePeople();
+    save();
+  };
+  if (iteration.peopleFlow) animatePeople();
   element.querySelector('.drawings-button').onclick = () => openStudyDrawings(card, viewer, concept().iterations[0], concept().name, state.mode);
   const context = element.querySelector('.context-button');
   context.onclick = () => {

@@ -1,5 +1,8 @@
 import { crossingTypes, structuralSystems } from './build-study.js';
 import { tiers } from './connections.js';
+import { climateControls } from './climate.js';
+import { researchPrinciples } from './research.js';
+import { shellDescriptions, shellProfiles, shellSliders } from './shell-study.js';
 
 export function renderBuildControls(host, iteration, slider, changed) {
   host.replaceChildren();
@@ -7,8 +10,20 @@ export function renderBuildControls(host, iteration, slider, changed) {
   heading.textContent = 'STRUCTURE AND CROSSINGS';
   const note = document.createElement('p');
   note.className = 'inspector-help';
-  note.textContent = 'The site tie-ins stay fixed. Grades and clearances are schematic checks.';
+  note.textContent = 'Trace the shell through its skin, ribs and bearings. The site tie-ins stay fixed.';
   host.append(heading, note);
+  if (iteration.preset !== 'imported') {
+    const field = document.createElement('label');
+    field.className = 'form-field';
+    field.textContent = 'Shell section';
+    const select = document.createElement('select');
+    select.id = 'build-shell-profile';
+    for (const [key, label] of Object.entries(shellProfiles)) select.add(new Option(label, key));
+    select.value = iteration.params.shellProfile;
+    select.onchange = () => { iteration.params.shellProfile = select.value; changed(); };
+    field.append(select);
+    host.append(field, ...shellSliders.map((spec) => slider('build-shell', spec, iteration.params, changed)));
+  }
   const frame = document.createElement('label');
   frame.className = 'form-field';
   frame.textContent = 'Building load path';
@@ -41,6 +56,20 @@ export function renderBuildControls(host, iteration, slider, changed) {
     field.append(select);
     host.append(field);
   }
+  const operations = document.createElement('details');
+  operations.className = 'inspector-item';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Research and climate effects';
+  operations.append(summary);
+  for (const [key, { label, effect }] of Object.entries(researchPrinciples)) {
+    const field = slider('build-research', [key, label, 0, 100, '%'], iteration.research, changed);
+    field.title = effect;
+    operations.append(field);
+  }
+  for (const spec of climateControls.filter(([key]) => ['shade', 'wind', 'sunRoute', 'windRoute'].includes(key))) {
+    operations.append(slider('build-climate', spec, iteration.climate, changed));
+  }
+  host.append(operations);
   const readout = document.createElement('div');
   readout.id = 'build-readout';
   readout.className = 'build-readout';
@@ -48,7 +77,7 @@ export function renderBuildControls(host, iteration, slider, changed) {
 }
 
 export function summariseBuildRoute(result) {
-  const grade = Math.round(result.steepest * 100);
+  const grade = (result.steepest * 100).toFixed(1);
   const overhead = result.clearance === null ? ''
     : ` ${result.clearance.toFixed(1)} m sampled overhead clearance${result.clearance < result.clearanceTarget ? ' · below target' : ''}.`;
   const lining = result.headroom === null ? '' : ` · Lining headroom ${result.headroom.toFixed(1)} m`;
@@ -57,11 +86,19 @@ export function summariseBuildRoute(result) {
   return `${Math.round(result.length)} m run · Max sampled grade ${grade}%${lining}.${overhead}${decision}`;
 }
 
-export function renderBuildReadout(results) {
+export function renderBuildReadout(data) {
   const host = document.querySelector('#build-readout');
   if (!host) return;
   host.replaceChildren();
-  for (const result of results ?? []) {
+  if (data?.shellStudy) {
+    const { preset, profile, gauge } = data.shellStudy;
+    const detail = document.createElement('p');
+    const title = document.createElement('strong');
+    title.textContent = `${shellProfiles[profile]} · ${Math.round(gauge * 100)} cm base skin study`;
+    detail.append(title, shellDescriptions[preset]);
+    host.append(detail);
+  }
+  for (const result of data?.buildMeasurements ?? []) {
     const detail = document.createElement('p');
     const title = document.createElement('strong');
     title.textContent = `${tiers[result.tier].label} · ${crossingTypes[result.crossing]}`;

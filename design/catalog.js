@@ -1,11 +1,13 @@
 import { precedents } from './precedents.js';
+import { towerStudyDefaults } from '../connections.js';
+import { shellDefaults } from '../shell-study.js';
 
-const originals = { fluidity: 78, ground: 32, lean: 57, twist: 52, lobe: 48, flare: 52, fabrication: 45 };
+const originals = { ...shellDefaults, fluidity: 78, ground: 32, lean: 57, twist: 52, lobe: 48, flare: 52, fabrication: 45 };
 export const presets = {
   tower: {
     name: 'Mixed-Use High-Rise', caption: 'Adaptation / Flow', icon: 'tower', ground: 'landform',
     note: 'Two chamfered blades rise from the layered public podium. Upper approaches join occupied terraces, and the lower route reaches the courtyard and separate residential address. Studio III sheets 5 and 17.',
-    defaults: { ...originals, width: 82, depth: 60, height: 106, gesture: 56, towerPitch: 37, podiumLevels: 2,
+    defaults: { ...originals, ...towerStudyDefaults, width: 82, depth: 60, height: 106, gesture: 56, towerPitch: 37, podiumLevels: 2,
       language: 'ribbon', scenario: 'market', sanctuary: 'sheltered', gap: 46, asymmetry: 46, rooms: 5, recess: 42 },
   },
   casino: {
@@ -52,7 +54,9 @@ export const parameterSpecs = {
     ['width', 'Target width', 40, 125, 'm'], ['depth', 'Target depth', 31, 88, 'm'],
     ['height', 'Tallest tower', 52, 192, 'm'], ['gesture', 'Façade seam travel', 0, 100, '%'],
     ['gap', 'Courtyard separation', 0, 100, '%'], ['asymmetry', 'Tower height contrast', 0, 100, '%'],
-    ['towerPitch', 'Floor-to-floor', 31, 48, 'dm'], ['podiumLevels', 'Elevated terrace level', 1, 4, ''], ...shaping,
+    ['towerPitch', 'Floor-to-floor', 31, 48, 'dm'], ['podiumLevels', 'Elevated terrace level', 1, 4, ''],
+    ['towerLean', 'Tower lean · apart ↔ together', -12, 12, '°'],
+    ['contextEcho', 'Echoes of the arena and casino', 0, 100, '%'], ...shaping,
   ],
   custom: [
     ['width', 'Target width', 20, 125, 'm'], ['depth', 'Target depth', 15, 88, 'm'],
@@ -103,4 +107,5 @@ export const critiqueSources = [
   { name: 'Alicia Nahmad Vazquez · UCalgary profile', url: 'https://profiles.ucalgary.ca/alicia-nahmad-vazquez' },
   { name: 'Alicia Nahmad Vazquez · Avenue Calgary', url: 'https://www.avenuecalgary.com/top-40-under-40/2021/alicia-nahmad-vazquez/' },
   precedents.chengdu,
+  precedents.eight,
 ];

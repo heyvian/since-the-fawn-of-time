@@ -1,6 +1,7 @@
 import { beam, buffer, center, clamp, cubic, group, horizontalDistance, lateral, mesh, mix, point, smooth, solid } from './geometry.js';
 import { portalBreaks, portalPoint } from './portals.js';
 import { hull, inside, makeLanding, sweptCrossings } from './routes.js';
+import { shellArch } from '../shell-study.js';
 
 function arcPort(ring, i, width, owner) {
   return makeLanding(ring, i, ring[0].y, width, owner);
@@ -22,12 +23,24 @@ export function fitGallery(a, b, settings) {
   const axis = centerB.clone().sub(centerA).setY(0).normalize();
   const side = point(axis.z, 0, -axis.x);
   const wrap = settings.perimeter / 100;
+  const layout = settings.layout ?? 'free';
+  const phase = settings.phase ?? 1;
+  const bounds = [a, b].map((ring, i) => {
+    const c = i ? centerB : centerA;
+    const extent = Math.max(...ring.map((point) => Math.abs(point.clone().sub(c).dot(side))));
+    const desired = layout === 'cross' ? phase * (i ? -1 : 1) * .87 : layout === 'staggered' ? phase * .70 : 0;
+    return { c, extent, desired };
+  });
+  const station = (port, i) => port.point.clone().sub(bounds[i].c).dot(side);
+  const laneFit = (port, i) => Math.abs(station(port, i) - bounds[i].extent * bounds[i].desired);
   const built = [];
   for (const [ring, toward] of [[a, axis], [b, axis.clone().negate()]]) {
     const candidates = ring.map((_, i) => arcPort(ring, i, settings.width, ring === a ? 'A' : 'B'))
       .filter(({ normal }) => normal.dot(toward) > .44);
-    candidates.sort((u, v) => v.normal.dot(toward) - u.normal.dot(toward));
-    built.push(candidates.filter((_, i) => i % 2 === 0).slice(0, 10));
+    const i = ring === a ? 0 : 1;
+    candidates.sort((u, v) => v.normal.dot(toward) - u.normal.dot(toward)
+      + (layout === 'free' ? 0 : (laneFit(u, i) - laneFit(v, i)) * .18));
+    built.push(layout === 'free' ? candidates.filter((_, index) => index % 2 === 0).slice(0, 10) : candidates.slice(0, 13));
   }
   const blocks = [{ key: 'A', polygon: hull(a), from: a[0].y - 1, to: a[0].y + 10 },
     { key: 'B', polygon: hull(b), from: b[0].y - 1, to: b[0].y + 10 }];
@@ -53,11 +66,15 @@ export function fitGallery(a, b, settings) {
         const middle = deck[22];
         const straightMiddle = start.point.clone().lerp(end.point, .5);
         const depth = horizontalDistance(middle, straightMiddle);
+        if (layout !== 'free' && depth < Math.min(1.10, span * .10)) continue;
         const target = span * (.06 + wrap * .20 + Math.abs(settings.sweep) / 1500);
-        const score = Math.abs(depth - target) * 5 + span * .44 + Math.abs(centerA.clone().sub(start.point).dot(side) - centerB.clone().sub(end.point).dot(side)) * .7
+        const lane = [station(start, 0), station(end, 1)];
+        const placement = layout === 'free' ? Math.abs(lane[0] - lane[1]) * .7
+          : (laneFit(start, 0) + laneFit(end, 1)) * (layout === 'cross' ? 25 : 16);
+        const score = Math.abs(depth - target) * 5 + span * .44 + placement
           + (sign !== (settings.sweep < 0 ? -1 : 1) ? 1.4 : 0);
         if (selected && selected.score <= score) continue;
-        selected = { start, end, points: deck, width, span, depth, score, wrap };
+        selected = { start, end, points: deck, width, span, depth, score, wrap, lane };
       }
     }
   }
@@ -105,13 +122,13 @@ function bridgeShell(parent, rows, finishes) {
   return mesh(parent, geometry, finishes, 'Closed gallery enclosure');
 }
 
-export function buildGallery(parent, gallery, settings, style, detail) {
+export function buildGallery(parent, gallery, settings, shell, detail) {
   const points = gallery.points;
   const last = points.length - 1;
   const [a, b] = [gallery.start.portal, gallery.end.portal];
   const backwardA = lateral(points, 0).dot(gallery.start.tangent) < 0;
   const backwardB = lateral(points, last).dot(gallery.end.tangent) < 0;
-  const roofPanels = style === 'folded' || settings.mode === 'shell' ? 8 : 12;
+  const roofPanels = shell.profile === 'fold' ? 8 : 12;
   // Both ends share subdivisions at every kink in the two cut façade edges.
   const breaks = [...portalBreaks(a, backwardA), ...portalBreaks(b, backwardB),
     ...Array.from({ length: roofPanels + 1 }, (_, i) => i / roofPanels)];
@@ -150,8 +167,9 @@ export function buildGallery(parent, gallery, settings, style, detail) {
     const head = mix(a.head, b.head, t);
     const crown = mode === 'rigid' ? .34 : mode === 'shell' ? settings.crown * .23
       : settings.crown * (.14 + settings.pressure / 100 * .23 * (1 - settings.tension / 180));
-    const innerRise = (u) => (1 - (2 * u - 1) ** 2) * sin * crown;
-    const roofThickness = (u) => .16 + (mode === 'bubble' ? settings.pressure / 320 * sin * Math.sin(Math.PI * u) : 0);
+    const innerRise = (u) => (flexible ? 1 - (2 * u - 1) ** 2 : shellArch(shell, 2 * u - 1)) * sin * crown
+      * (flexible ? 1 : shell.rise);
+    const roofThickness = (u) => mix(.16, shell.gauge, sin) + (mode === 'bubble' ? settings.pressure / 320 * sin * Math.sin(Math.PI * u) : 0);
     const silhouette = (u) => innerRise(u) + sin * ((2 * u - 1) * gallery.wrap * .13
       - (flexible ? settings.sag / 520 * (1 - settings.tension / 105) : 0));
     const fromStart = horizontalDistance(q, points[0]);

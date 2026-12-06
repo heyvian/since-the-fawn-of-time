@@ -1,12 +1,15 @@
 import { Box3, Group, Raycaster, Vector3 } from '../vendor/three.js';
+import { courtyardUse } from '../connections.js';
 import { buildDefaults } from '../build-study.js';
 import { researchDefaults } from '../research.js';
+import { shellFor } from '../shell-study.js';
 import { presets, formDetails, importedDefaults } from './catalog.js';
 import { environmentFor, renderEnvironment } from './environment.js';
 import { prepareForm, renderForm } from './forms.js';
+import { renderOccupants } from './occupants.js';
 import { clamp, group, horizontalDistance, lateral, point } from './geometry.js';
 import { createSite, fitForm, layoutNetwork, renderContext, renderGround, renderNetwork } from './site.js';
-import { hull, makeLanding } from './routes.js';
+import { hull, makeLanding, routeMetrics } from './routes.js';
 
 function importedPlan(model, p, ctx) {
   const form = new Group();
@@ -71,12 +74,13 @@ export function generate(iteration, imported, detailing) {
     meeting: clamp((values.meeting ?? 70) + (research.encounter - 35) * .47, 0, 100),
     recess: clamp((values.recess ?? 50) + (research.threshold - 40) * .26, 0, 100),
   };
-  const request = { ...iteration, research, courtyard: { use: 'terrace', area: 68, ...iteration.courtyard } };
+  const request = { ...iteration, research, courtyard: { use: 'seasonal', area: 68, ...iteration.courtyard } };
   const site = createSite(type, request, params);
   const grade = site.grade + ({ lift: .58, cut: -.17, through: .12, landform: .20 }[iteration.grounding] ?? 0);
   const detail = detailing ? { ...buildDefaults(), ...detailing, crossings: { ...buildDefaults().crossings, ...detailing.crossings } } : null;
   const environment = environmentFor(iteration.climate, site.a, params);
-  const ctx = { ...site, grade, environment, detail, iteration: request, params };
+  const seasonalMode = courtyardUse(request.courtyard.use, iteration.climate?.month);
+  const ctx = { ...site, grade, environment, detail, iteration: request, params, seasonalMode, shell: shellFor(params), walks: [] };
   ctx.terrace = (groundFloor, pitch, requested, max = 4) => {
     // Seek the requested programme level while checking the actual approach rise.
     const port = site.ports.high;
@@ -100,10 +104,16 @@ export function generate(iteration, imported, detailing) {
     plan.form.name = 'Imported form';
     form.add(plan.form);
   } else {
-    const resolved = fitForm(site, params, (candidate) => prepareForm(type, candidate, ctx));
+    const requestedLean = type === 'tower' ? params.towerLean : 0;
+    const neutral = requestedLean ? { ...params, towerLean: 0 } : params;
+    const fitSite = requestedLean < 0 && site.overhang ? { ...site, overhang: false } : site;
+    const resolved = fitForm(fitSite, neutral, (candidate) => prepareForm(type, candidate, ctx));
     ({ plan, fit } = resolved);
-    ctx.params = resolved.params;
+    ctx.params = requestedLean ? { ...resolved.params, towerLean: requestedLean } : resolved.params;
+    if (requestedLean) plan = prepareForm(type, ctx.params, ctx);
   }
+  ctx.obstacles = plan.obstacles;
+  ctx.courtPoint = plan.court;
   const routes = layoutNetwork(type, request, ctx, plan);
   ctx.routes = routes;
   const solarPanels = [];
@@ -111,17 +121,23 @@ export function generate(iteration, imported, detailing) {
   if (type !== 'imported') root.userData.arrivalView = renderForm(form, type, ctx.params, ctx, plan, gates, solarPanels);
   if (detail) measureClearances(form, routes);
   renderNetwork(root, routes, ctx);
+  const approachWalks = routes.filter(({ tunnel, points }) => !tunnel && points.length > 5).map(({ points, width }) =>
+    ({ points: points.slice(2, -2), width, count: Math.min(4, Math.max(2, Math.round(points.length / 20))) }));
+  renderOccupants(root, [...approachWalks, ...ctx.walks]);
   renderContext(root, ctx, routes.filter(({ tunnel }) => tunnel).map(({ tunnel, width }) => ({ ...tunnel, width })));
-  ctx.courtPoint = plan.court;
   root.userData.environmentFit = renderEnvironment(root, solarPanels, routes, ctx);
   root.userData.solarLight = request.climate?.shadows ? environment.climate.sun : null;
   root.userData.size = new Box3().setFromObject(form).getSize(new Vector3());
   root.userData.parcelFit = fit;
   root.userData.towerFit = plan.pair && type === 'tower' ? {
     pitch: plan.pitch, podiumLevels: plan.terraceIndex, floors: plan.pair.map((body) => body.rings.length - 1),
+    lean: plan.lean, podiumOpenings: plan.podium.map(({ level, cut }) => ({ level, sectors: cut?.length ?? 0 })),
+    bridgeLayout: request.connections?.sky?.layout ?? 'parallel',
+    adaptableBays: form.userData.adaptableBays,
     available: plan.pair[0].rings.length - plan.terraceIndex - 2, requested: plan.requested, roofRequested: plan.roofRequested,
     spans: plan.bridges.map(({ type, floor, gallery }) => ({
       type, floor, elevation: gallery.start.point.y, width: gallery.width, openSpan: gallery.span, curvature: gallery.depth,
+      lane: gallery.lane,
     })),
   } : undefined;
   root.userData.arenaFit = form.userData.arenaFit;
@@ -132,10 +148,18 @@ export function generate(iteration, imported, detailing) {
     rotation: request.form?.rotation ?? 0, boundary: request.form?.boundary ?? 'fit',
     panelModule: params.fabrication,
   };
+  root.userData.shellStudy = type === 'imported' ? undefined : { ...ctx.shell, preset: type };
   root.userData.sitePlan = {
-    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction }) => ({
+    palette: site.palette,
+    encounterLinks: (ctx.socialLinks ?? []).map(({ mode, tiers, length }) => ({ mode, tiers, length })),
+    courtyard: plan.basin ? { x: plan.basin.center.x, z: plan.basin.center.z, width: plan.basin.width,
+      depth: plan.basin.depth, use: plan.basin.use, ring: plan.basin.ring.map((q) => [q.x, q.z]) } : undefined,
+    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction,
+      entrance, furniture, use, plazas, patinaCells, weatherShelters }) => ({
       tier, port: start.toArray(), endPort: outlet?.toArray(), points: points.map((q) => [q.x, q.z]),
       sourceJunction, outletJunction,
+      entrance, furniture, use, plazas, patinaCells, weatherShelters, threshold: entry?.landing,
+      alternateLevel: entry?.alternateLevel, lift: Boolean(entry?.lift),
       profile: points.map((q) => q.y),
       mode: points.length ? 'built' : 'unfitted', width, program: entry?.program, landingOwner: entry?.owner, label: source.label, failure,
       landing: entry ? [entry.point.x, entry.point.z] : points.length ? [points.at(-1).x, points.at(-1).z] : null,
@@ -146,7 +170,8 @@ export function generate(iteration, imported, detailing) {
     origin: site.survey?.origin,
   };
   root.userData.buildMeasurements = routes.map((route) => ({
-    tier: route.tier, length: route.length ?? 0, steepest: route.steepest ?? 0,
+    tier: route.tier, length: route.length ?? 0,
+    steepest: Math.max(route.steepest ?? 0, route.branch ? routeMetrics(route.branch).steepest : 0),
     sourceElevation: route.start.y, exitElevation: route.outlet?.y, clearance: route.clearance ?? null,
     crossing: route.tunnel ? 'tunnel' : route.choice === 'elevated' ? 'elevated' : 'original',
     headroom: route.tunnel ? detail.headroom / 10 : null, failure: route.failure,

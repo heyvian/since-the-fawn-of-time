@@ -1,6 +1,9 @@
-import { courtyardPrograms, routeForms, routePatterns, tiers } from './connections.js';
+import { bridgeLayouts, courtyardPrograms, entranceForms, networkColour, roofUses, crownForms, routeForms,
+  routeLandings, routePatterns, routeUses, tiers } from './connections.js';
+import { paintDeckPlan } from './connection-controls.js';
 import { climateAt, months } from './climate.js';
 import { researchPrinciples } from './research.js';
+import { shellDescriptions, shellProfiles } from './shell-study.js';
 import { Box3, Vector3 } from './vendor/three.js';
 import { currentMaterialStudy, finishCatalog, zones } from './materials.js';
 import { download } from './export.js';
@@ -26,15 +29,27 @@ function annotationList(iteration, baseline, mode, model) {
     notes.push(['Cell and grade',
       `${data.design.cells.map(({ label, area }) => `${label} · ${Math.round(area).toLocaleString()} m²`).join(' / ')}. Building rotated ${data.design.rotation}° from the parcel axis. Ground datum ${data.design.grade.toFixed(2)} m relative to the registered Maya context.${data.parcelFit.limiting ? ' The requested plan was reduced to fit.' : ''}`]);
   }
+  if (data.shellStudy) {
+    const { profile, gauge, preset } = data.shellStudy;
+    notes.push(['Shell section and bearings', `${shellProfiles[profile]} at ${Math.round(gauge * 100)} cm base skin study. ${shellDescriptions[preset]}`]);
+  }
   if (data.towerFit) {
     const { pitch, podiumLevels, floors, requested, spans } = data.towerFit;
     notes.push(['Adaptation / Flow · Studio III sheets 5 and 17',
       `Blades flare inward to the layered podium. Upper paths meet the public ring and amenity terrace at floor level. The lower route reaches the separate residential entrance. Public terrace at level ${podiumLevels}; tower floor-to-floor ${pitch.toFixed(1)} m and ${floors.join(' / ')} levels.`]);
+    if (data.towerFit.lean.requested) {
+      notes.push(['Tower lean', `${Math.abs(data.towerFit.lean.degrees).toFixed(1)}° resolved ${data.towerFit.lean.degrees >= 0 ? 'inward' : 'outward'}
+        · roof shifts ${data.towerFit.lean.travel.map((n) => Math.abs(n).toFixed(1)).join(' and ')} m. Geometry respects the selected cell fit and keeps the towers clear of one another.`]);
+    }
+    notes.push(['Bridge layout', bridgeLayouts[data.towerFit.bridgeLayout]]);
+    if (p.roofUse) notes.push([roofUses[p.roofUse], `${crownForms[p.crownForm]}.${p.roofUse !== 'plain'
+      ? ` Clear windward panels protect the roof edge at ${p.roofWind}% coverage preference.` : ''}`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
       `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
     if (data.towerFit.roofRequested && !spans.some(({ type }) => type === 'roof')) notes.push(['Roof transfer', 'No shared-level gallery with clear bearings fit at the shorter roof.']);
-    notes.push(['Seasonal courtyard', `${courtyardPrograms[iteration.courtyard.use]} beside the public walk. The courtyard and public route have separate footprints.`]);
+    const used = data.sitePlan.courtyard?.use;
+    if (used) notes.push(['Seasonal courtyard', `${courtyardPrograms[used]} in ${months[iteration.climate.month]}. The occupied courtyard and public route have separate footprints.`]);
   }
   if (data.casinoFit) {
     notes.push(['Encounter / Extend · Studio III sheets 6 and 16', `The tall cultural rings open to an atrium beside the low casino bowl. The lower public passage stays open beneath the gallery and roof walk. The extension of the casino envelope meets the upper entrance.`]);
@@ -51,9 +66,15 @@ function annotationList(iteration, baseline, mode, model) {
     const summary = route.points.length ? summariseBuildRoute(result) : 'No deck was drawn at this width and orientation.';
     const settings = iteration.routes[result.tier];
     const resultWidth = route.points.length ? ` ${route.width.toFixed(1)} m clear deck.` : '';
+    const fit = route.lift ? ' A lift connects the entry to grade.' : route.alternateLevel
+      ? ` The route uses podium level ${route.alternateLevel} to fit the ramp.` : '';
+    const publicSpace = [route.plazas ? `${route.plazas} encounter terraces` : '', route.patinaCells ? `${route.patinaCells} cellular wear panels` : '',
+      route.weatherShelters ? `${route.weatherShelters} climate shelters` : ''].filter(Boolean).join(' · ');
     notes.push([`${tiers[result.tier].label} route · ${route.program ?? route.label}`,
-      `${connection}.${route.sourceJunction ? ' Paving transitions onto the surveyed deck.' : ''} ${routeForms[settings.mode]}. ${routePatterns[settings.pattern]}.${resultWidth} ${summary}${result.failure ? ` ${result.failure}` : ''}`]);
+      `${connection}.${route.sourceJunction ? ' Paving transitions onto the surveyed deck.' : ''} ${routeForms[settings.mode]}. ${routePatterns[settings.pattern]}.${resultWidth} ${route.use ? `${routeUses[route.use]}. ` : ''}${route.threshold ? `${routeLandings[route.threshold]}. ` : ''}${route.entrance ? `${entranceForms[route.entrance]}. ` : ''}${summary}${fit}${publicSpace ? ` ${publicSpace}.` : ''}${result.failure ? ` ${result.failure}` : ''}`]);
   }
+  for (const link of data.sitePlan.encounterLinks ?? []) notes.push(['Encounter connection',
+    `${link.mode === 'stair' ? 'Stair with level landings' : 'Graded crossing'} between the ${link.tiers.join(' and ')} routes · ${link.length.toFixed(1)} m.`]);
   const values = iteration.climate;
   const weather = climateAt(values);
   const fit = data.environmentFit;
@@ -89,8 +110,8 @@ function annotationList(iteration, baseline, mode, model) {
 
 const views = {
   plan: { title: 'Site plan', azimuth: 0, elevation: Math.PI / 2 - .0001, zoom: .94 },
-  elevation: { title: 'South elevation', azimuth: 0, elevation: 0, zoom: .94 },
-  section: { title: 'Section A–A', azimuth: 0, elevation: 0, zoom: .94 },
+  elevation: { title: 'South elevation', azimuth: 0, elevation: 0, zoom: 1 },
+  section: { title: 'Section A–A', azimuth: 0, elevation: 0, zoom: 1 },
   axo: { title: 'South-east axonometric', azimuth: .68, elevation: .61, zoom: .94 },
   arrival: { title: 'Eye-level threshold study', azimuth: .45, elevation: .22, zoom: 1 },
   district: { title: 'District walking network', azimuth: 0, elevation: 0, zoom: 1 },
@@ -116,26 +137,76 @@ function linesFor(text, width, context) {
   return lines;
 }
 
-function drawingLabels(model, type, cut) {
+function drawingLabels(card, type, cut) {
+  const { iteration, model } = card;
+  const data = model.userData;
   const markers = [];
-  if (type !== 'section') {
-    for (const { tier, points, mode, program, height } of model.userData.sitePlan.paths) {
-      if (mode === 'off' || !points.length) continue;
-      const [x, z] = points[Math.min(5, points.length - 1)];
-      markers.push({ at: [x, type === 'plan' ? 0 : height * .55, z], label: `${tiers[tier].label} route${program ? ` · ${program}` : ''}`, color: tiers[tier].color });
-    }
+  const metres = (value) => `${value.toFixed(1)} m`;
+  const route = (tier) => data.sitePlan.paths.find((path) => path.tier === tier);
+  const grade = (tier) => (data.buildMeasurements.find((path) => path.tier === tier).steepest * 100).toFixed(1) + '%';
+  const add = (label, detail, at, color = '#662d42') => {
+    markers.push({ number: markers.length + 1, label, detail, at: at && (cut === undefined || at[2] <= cut) ? at : null, color });
+  };
+  const part = (name, label, detail) => {
+    const object = model.getObjectByName(name);
+    if (!object) return;
+    const bounds = new Box3().setFromObject(object);
+    if (bounds.isEmpty()) return;
+    const anchor = bounds.getCenter(new Vector3());
+    if (cut !== undefined && cut >= bounds.min.z) anchor.z = Math.min(cut - .01, anchor.z);
+    add(label, detail, anchor.toArray());
+  };
+  const pathPin = (tier, label, detail, position = .45) => {
+    const path = route(tier);
+    if (!path.points.length) return;
+    const i = Math.round((path.points.length - 1) * position);
+    const [x, z] = path.points[i];
+    add(label, detail, [x, path.profile[i] + .05, z], networkColour(data.sitePlan.palette, tier));
+  };
+
+  if (data.towerFit) {
+    const { pitch, podiumLevels, adaptableBays, spans, podiumOpenings } = data.towerFit;
+    const access = route('high');
+    pathPin('high', 'Public address', `The high route arrives at ${metres(access.height)} on the site datum at a ${grade('high')} maximum running grade. ${access.alternateLevel
+      ? `The approach uses podium level ${access.alternateLevel} to keep the route in grade.` : 'The terrace is the public front door.'}`, .92);
+    part('Sheltered market and workshop bays', 'Adaptation over time', `${adaptableBays} fitted bays on level ${podiumLevels}. In this iteration they serve ${
+      { market: 'a market', workshop: 'workshops', closed: 'closed rooms' }[iteration.params.scenario]}. The public walk can remain open when the rooms close.`);
+    const home = route('low');
+    pathPin('low', 'Separate residential address', `A ${metres(home.width)} public route reaches the residential address at a ${grade('low')} maximum grade.${home.lift
+      ? ' A lift makes the level change between the surveyed approach and ground.' : ' The residential entry stays distinct from the commercial terrace.'}`, .60);
+    const court = data.sitePlan.courtyard;
+    if (court) add('Open courtyard', `${metres(court.width)} × ${metres(court.depth)} ${courtyardPrograms[court.use].toLowerCase()}. ${podiumOpenings
+      .filter(({ sectors }) => sectors).length} podium levels open toward the court.`, [court.x, data.design.grade + .30, court.z]);
+    const sky = spans.find(({ type }) => type === 'sky');
+    if (sky) part(`Sky gallery 1 · level ${sky.floor}`, 'Gallery as envelope extension', `The enclosure spans ${metres(sky.openSpan)} between matching level ${sky.floor} landings with a ${metres(sky.width)} deck. Floor-to-floor height ${metres(pitch)}.`);
+  } else if (data.casinoFit) {
+    const f = data.casinoFit;
+    part('Public exhibition deck', 'Invitation to linger', `The exhibition landing is approximately ${metres(f.exhibitionWidth)} wide. Passersby can approach the changing programme from the lower public route.`);
+    part('Public stair and step-free lift', 'Two ways to join', `The stair and step-free lift bridge ${metres(f.rise)} of elevation to the public landing, with access independent of both venues.`);
+    part('Separate controlled casino threshold', 'Controlled entry', 'The casino has its own recessed door. The exhibition landing stays public and offers a place to turn back.');
+    const gallery = f.spans.find(({ kind }) => kind === 'Covered lower encounter gallery');
+    if (gallery) part('Covered encounter gallery', 'Upper encounter and lower passage', `A ${metres(gallery.width)} deck crosses ${metres(gallery.openSpan)} between the two envelopes. The public street continues below.`);
+    pathPin('low', 'Arrival from the public network', `The lower district route has a ${grade('low')} maximum running grade. The first decision is whether to go up to the exhibition or keep walking.`);
+  } else if (data.arenaFit) {
+    const f = data.arenaFit;
+    pathPin('low', 'Public passage stays open', `A ${metres(route('low').width)} route passes beneath the lifted outer edge with a ${grade('low')} maximum grade. The public way continues past the event entrance.`);
+    part('Sheltered meeting place', 'Wait outside the queue', `The ${metres(f.meetingWidth)} waiting terrace stays available on ordinary days. The lifted saddle gives the meeting place a visible address.`);
+    part('Recessed ticket doors', 'Ticketed threshold', `Doors sit ${metres(f.ticketSetback)} behind the main approach. ${iteration.params.scenario === 'event'
+      ? 'The queue is shown beside the through-route.' : 'The weekday study keeps the waiting terrace and through-route open.'}`);
+    part('Perforated entry screen', 'A glimpse of the concourse', 'Openings in the skirt reveal movement toward the ticketed concourse while the public passage continues around the bowl.');
+    part('Folded roof', 'Saddle shell and seating', `${f.rows} fitted seating rows at ${f.pitch.toFixed(2)} m depth. The shell rises over the main threshold and bears outside the carved routes.`);
   }
-  const candidates = ['Folded roof', 'Sheltered meeting place', 'Recessed ticket doors', 'Encounter · public exhibition landing', 'Separate controlled casino threshold', 'Curved inter-tower connections', 'Elevated public terrace', 'Residential lobby address', 'Recessed passage', 'Sun-facing façade shading'];
-  for (const [i, name] of candidates.entries()) {
-    const part = model.getObjectByName(name);
-    if (!part) continue;
-    const bounds = new Box3().setFromObject(part);
-    if (type === 'section' && cut < bounds.min.z) continue;
-    const center = bounds.getCenter(new Vector3());
-    if (type === 'section') center.z = Math.min(cut, center.z);
-    markers.push({ at: [center.x, center.y, center.z], label: name, color: i % 2 ? '#634b3d' : '#622e42' });
+  const exposure = data.environmentFit;
+  if (exposure?.shaded || exposure?.visors) part('Sun-facing façade shading', 'Directional shade', `${exposure.shaded} louvers project up to ${metres(exposure.windowProjection)}. The shaded elevations change with the site sun and building rotation.`);
+  if (type === 'section') {
+    const shell = data.shellStudy;
+    if (shell) part(data.arenaFit ? 'Folded roof' : data.towerFit ? 'Podium bearings outside the public passage' : 'Roof landscape',
+      'Shell and bearings', `${shellProfiles[shell.profile]} with a ${Math.round(shell.gauge * 100)} cm base skin. ${shellDescriptions[shell.preset]}`);
   }
-  return markers.slice(0, 8);
+  if (!markers.length) {
+    for (const [tier, { label }] of Object.entries(tiers)) pathPin(tier, `${label} network tie-in`, `The registered level stays fixed when the massing changes. Max. grade ${grade(tier)}.`);
+  }
+  return markers;
 }
 
 function districtMap(context, model, frame) {
@@ -144,7 +215,7 @@ function districtMap(context, model, frame) {
     context.fillStyle = '#584d48';
     context.font = '15px system-ui';
     context.fillText('District network drawings are available for the three registered presets.', frame.x + 24, frame.y + 32);
-    return;
+    return [];
   }
   const sites = Object.entries(surveyedSites);
   const points = sites.flatMap(([id, survey]) => siteCells[id].flatMap(({ ring }) =>
@@ -167,22 +238,9 @@ function districtMap(context, model, frame) {
   context.beginPath();
   context.rect(frame.x, frame.y, frame.w, frame.h);
   context.clip();
-  for (const [, survey] of sites) {
-    for (const [tier, { mesh }] of Object.entries(survey.tiers)) {
-      context.fillStyle = tier === 'high' ? '#d1cdbe' : tier === 'moderate' ? '#d9d4c8' : '#dedacc';
-      const q = mesh.positions;
-      context.beginPath();
-      for (let i = 0; i < mesh.indices.length; i += 3) {
-        const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
-        context.moveTo(...screen([q[a] + survey.origin[0], q[a + 2] + survey.origin[2]]));
-        context.lineTo(...screen([q[b] + survey.origin[0], q[b + 2] + survey.origin[2]]));
-        context.lineTo(...screen([q[c] + survey.origin[0], q[c + 2] + survey.origin[2]]));
-        context.closePath();
-      }
-      context.fill();
-    }
-  }
+  for (const [, survey] of sites) paintDeckPlan(context, survey, model.userData.sitePlan.palette, screen, [survey.origin[0], survey.origin[2]]);
   const colors = ['#783d56', '#176b71'];
+  const markers = [];
   for (const [i, journey] of journeys.entries()) {
     trace(journey.points);
     context.strokeStyle = colors[i];
@@ -204,18 +262,9 @@ function districtMap(context, model, frame) {
     }
     const [x, y] = screen([survey.origin[0], survey.origin[2]]);
     const found = journeys.find(({ destination }) => destination === type);
-    const label = presets[type].name;
-    context.font = '600 13px system-ui';
-    const textWidth = context.measureText(label).width;
-    const left = Math.min(frame.x + frame.w - textWidth - 16, Math.max(frame.x + 10, x - textWidth / 2));
-    context.fillStyle = '#f8f4ec';
-    context.fillRect(left - 5, y + 25, textWidth + 10, found ? 38 : 21);
-    context.fillStyle = type === key ? '#783d56' : '#352932';
-    context.fillText(label, left, y + 40);
-    if (found) {
-      context.font = '11px system-ui';
-      context.fillText(`${found.distance} m on network · ${heading(found.bearing)}`, left, y + 54);
-    }
+    markers.push({ number: type === key ? 1 : journeys.indexOf(found) + 2, x, y, label: presets[type].name,
+      detail: found ? `${found.distance} m along the network toward ${heading(found.bearing)} (${found.bearing}°). The highlighted route follows the registered path levels.` : 'The active building and its registered cell.',
+      color: found ? colors[journeys.indexOf(found)] : '#783d56' });
   }
   context.fillStyle = '#36272d';
   context.font = '600 12px system-ui';
@@ -224,6 +273,45 @@ function districtMap(context, model, frame) {
   context.fillRect(frame.x + 18, frame.y + frame.h - 25, marker * scale, 1.5);
   context.fillText(`${marker} m`, frame.x + 18, frame.y + frame.h - 29);
   context.restore();
+  return markers.sort((a, b) => a.number - b.number);
+}
+
+function paintPins(context, markers, frame) {
+  const placed = [];
+  const offsets = [[0, 0], [0, -22], [22, 0], [-22, 0], [0, 22], [19, -19], [-19, 19], [-19, -19], [19, 19]];
+  const legend = [];
+  for (const marker of markers) {
+    const { x, y, number, color } = marker;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < frame.x || y < frame.y || x > frame.x + frame.w || y > frame.y + frame.h) continue;
+    const position = offsets.map(([u, v]) => [x + u, y + v]).find(([u, v]) => u > frame.x + 11 && u < frame.x + frame.w - 11
+      && v > frame.y + 11 && v < frame.y + frame.h - 11 && placed.every(([a, b]) => Math.hypot(u - a, v - b) >= 17));
+    if (!position) continue;
+    const [u, v] = position;
+    placed.push(position);
+    legend.push(marker);
+    context.save();
+    context.strokeStyle = color;
+    context.lineWidth = 1.15;
+    if (u !== x || v !== y) {
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(u, v);
+      context.stroke();
+    }
+    context.beginPath();
+    context.arc(u, v, 8.9, 0, Math.PI * 2);
+    context.fillStyle = '#fffaf1';
+    context.fill();
+    context.strokeStyle = '#612e43';
+    context.stroke();
+    context.fillStyle = '#612e43';
+    context.font = '700 10px system-ui';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(number, u, v + .35);
+    context.restore();
+  }
+  return legend;
 }
 
 function compose(canvas, viewer, data, width, height, notesInImage) {
@@ -243,16 +331,23 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
   const imageY = 92;
   const imageWidth = divider - margin - 9;
   const imageHeight = pageHeight - imageY - 35;
+  const frame = { x: imageX, y: imageY, w: imageWidth, h: imageHeight };
   const render = document.createElement('canvas');
   const cut = kind === 'section' ? card.model.userData.sitePlan.depth * offset / 100 : undefined;
   const eye = kind === 'arrival' ? card.model.userData.arrivalView : undefined;
+  const inset = ['elevation', 'section'].includes(kind) ? { x: .065, y: .105 } : { x: .03, y: .035 };
   const project = kind !== 'district' ? viewer?.draw(render, card.model, view, false, {
-    width: Math.round(imageWidth * unit), height: Math.round(imageHeight * unit), cut, eye,
+    width: Math.round(imageWidth * unit), height: Math.round(imageHeight * unit), cut, eye, inset,
   }) : undefined;
   context.fillStyle = '#eee7db';
   context.fillRect(imageX, imageY, imageWidth, imageHeight);
   if (project) context.drawImage(render, imageX, imageY, imageWidth, imageHeight);
-  if (kind === 'district') districtMap(context, card.model, { x: imageX, y: imageY, w: imageWidth, h: imageHeight });
+  const markers = kind === 'district' ? districtMap(context, card.model, frame) : project
+    ? drawingLabels(card, kind, cut).filter(({ at }) => at).map((marker) => {
+      const [px, py] = project(...marker.at);
+      return { ...marker, x: imageX + px / unit, y: imageY + py / unit };
+    }) : [];
+  const legend = paintPins(context, markers, frame);
 
   context.fillStyle = '#662d42';
   context.font = '600 11px system-ui';
@@ -281,47 +376,30 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
     context.font = '600 10px system-ui';
     context.fillText(`${segment} m`, x, y - 6);
   }
-  if (project) {
-    const labels = drawingLabels(card.model, kind, cut).map((marker) => {
-      const [px, py] = project(...marker.at);
-      return { ...marker, x: imageX + px / unit, y: imageY + py / unit };
-    }).sort((a, b) => a.y - b.y);
-    let leftY = imageY + 18;
-    let rightY = leftY;
-    for (const { x, y, label, color } of labels) {
-      const right = x >= imageX + imageWidth / 2;
-      context.font = '600 11px system-ui';
-      const labelWidth = Math.min(230, context.measureText(label).width + 14);
-      const boxX = right ? imageX + imageWidth - labelWidth - 12 : imageX + 12;
-      const desired = Math.min(imageY + imageHeight - 25, y - 8);
-      const boxY = Math.max(right ? rightY : leftY, desired);
-      if (boxY > imageY + imageHeight - 18) continue;
-      if (right) rightY = boxY + 22;
-      else leftY = boxY + 22;
-      context.strokeStyle = color;
-      context.lineWidth = 1;
-      context.beginPath();
-      context.moveTo(x, y);
-      context.lineTo(right ? boxX : boxX + labelWidth, boxY + 8);
-      context.stroke();
-      context.fillStyle = color;
-      context.beginPath();
-      context.arc(x, y, 3, 0, Math.PI * 2);
-      context.fill();
-      context.fillStyle = '#fffdf6';
-      context.fillRect(boxX, boxY, labelWidth, 17);
-      context.fillStyle = '#38272b';
-      context.fillText(label, boxX + 7, boxY + 12, labelWidth - 12);
-    }
-  }
   if (notesInImage) {
     const x = divider + 14;
-    let y = imageY + 14;
+    let y = imageY + 17;
     const notesWidth = 1200 - margin - x;
+    context.fillStyle = '#662d42';
+    context.font = '700 11px system-ui';
+    context.fillText('DRAWING LEGEND', x, y);
+    y += 20;
+    for (const { number, label, detail } of legend) {
+      context.font = '700 11px system-ui';
+      context.fillStyle = '#662d42';
+      context.fillText(number, x, y);
+      context.fillText(label, x + 19, y, notesWidth - 19);
+      context.font = '11px system-ui';
+      context.fillStyle = '#473c38';
+      y += 15;
+      for (const line of linesFor(detail, notesWidth - 19, context)) { context.fillText(line, x + 19, y); y += 14; }
+      y += 10;
+    }
+    const supplemental = notes.slice(0, 3);
     let font = 11;
     let blocks;
     for (; font >= 6; font -= .35) {
-      blocks = notes.map(([label, detail]) => {
+      blocks = supplemental.map(([label, detail]) => {
         context.font = `600 ${font}px system-ui`;
         const heading = linesFor(label, notesWidth, context);
         context.font = `${font}px system-ui`;
@@ -331,7 +409,7 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
         total + (heading.length + body.length) * font * 1.31 + font * .66, 0);
       if (needed < pageHeight - y - 20) break;
     }
-    for (const [heading, lines] of blocks) {
+    for (const [heading, lines] of font >= 6 ? blocks : []) {
       context.font = `600 ${font}px system-ui`;
       context.fillStyle = '#662d42';
       for (const line of heading) { context.fillText(line, x, y); y += font * 1.31; }
@@ -341,6 +419,7 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
       y += font * .66;
     }
   }
+  return legend;
 }
 
 const dialog = document.querySelector('#drawing-dialog');
@@ -353,7 +432,19 @@ function updateDrawing(viewer) {
   dialog.querySelector('#section-position').hidden = current.kind !== 'section';
   dialog.querySelector('#elevation-direction').hidden = current.kind !== 'elevation';
   const width = Math.min(1800, Math.max(720, Math.round(preview.clientWidth * Math.min(devicePixelRatio, 1.6))));
-  compose(preview, viewer, current, width, Math.round(width * .66), false);
+  const fitted = !matchMedia('(max-width: 630px), (max-height: 485px)').matches;
+  const aspect = fitted ? preview.clientHeight / Math.max(1, preview.clientWidth) : .66;
+  const legend = compose(preview, viewer, current, width, Math.round(width * Math.max(.24, aspect)), false);
+  dialog.querySelector('#drawing-legend').replaceChildren(...legend.map(({ number, label, detail }) => {
+    const entry = document.createElement('li');
+    entry.value = number;
+    const title = document.createElement('strong');
+    title.textContent = label;
+    const text = document.createElement('p');
+    text.textContent = detail;
+    entry.append(title, text);
+    return entry;
+  }));
 }
 
 export function openStudyDrawings(card, viewer, baseline, buildingName, mode) {

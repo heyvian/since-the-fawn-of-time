@@ -143,32 +143,69 @@ function densify(path, step = 1.35) {
   return result;
 }
 
-function profile(points, start, end, groundAt, mode, control) {
+export const publicGradeLimit = 1 / 12;
+
+export function gradeProfile(points, heightAt, start = points[0], end = points.at(-1)) {
   const lengths = [0];
   for (let i = 1; i < points.length; i += 1) lengths.push(lengths.at(-1) + horizontalDistance(points[i], points[i - 1]));
-  const length = lengths.at(-1) || 1;
-  return points.map((q, index) => {
-    if (index === 0) return start.clone();
-    if (index === points.length - 1) return end.clone();
-    const t = lengths[index] / length;
-    // Level paving at either end avoids a step at the existing deck or door.
-    const fade = t * t * (3 - 2 * t);
+  const length = lengths.at(-1);
+  if (length < .10) return null;
+  const flat = Math.min(1.55, length * .24);
+  const middle = length - 2 * flat;
+  const flights = Math.max(1, Math.ceil((middle + 1.55) / (9 + 1.55)));
+  const run = (middle - (flights - 1) * 1.55) / flights;
+  const climb = run * flights * publicGradeLimit;
+  if (Math.abs(start.y - end.y) > climb + 1e-8) return null;
+
+  const boundaries = [flat, length - flat];
+  for (let i = 0; i < flights - 1; i += 1) {
+    const land = flat + (i + 1) * run + i * 1.55;
+    boundaries.push(land, land + 1.55);
+  }
+  const stations = [...lengths, ...boundaries].sort((a, b) => a - b)
+    .filter((s, i, all) => !i || s - all[i - 1] > .00001);
+  let segment = 1;
+  const heights = [];
+  const grades = [];
+  const output = stations.map((s, i) => {
+    while (lengths[segment] < s && segment < points.length - 1) segment += 1;
+    const f = (s - lengths[segment - 1]) / Math.max(.00001, lengths[segment] - lengths[segment - 1]);
+    const q = points[segment - 1].clone().lerp(points[segment], clamp(f, 0, 1));
+    const elapsed = clamp(s - flat, 0, middle);
+    const span = run + 1.55;
+    const flight = Math.floor(elapsed / span);
+    const use = flight * run + Math.min(run, elapsed - flight * span);
+    const allowed = Math.min(climb, use * publicGradeLimit);
+    const remaining = climb - allowed;
+    const low = Math.max(start.y - allowed, end.y - remaining);
+    const high = Math.min(start.y + allowed, end.y + remaining);
+    const h = heightAt(q, s / length, s, length);
+    grades.push(allowed);
+    heights.push(i === 0 ? start.y : i === stations.length - 1 ? end.y : clamp(h, low, high));
+    return q;
+  });
+  for (let i = 1; i < heights.length; i += 1) {
+    const rise = grades[i] - grades[i - 1];
+    heights[i] = clamp(heights[i], heights[i - 1] - rise, heights[i - 1] + rise);
+  }
+  for (let i = heights.length - 2; i >= 0; i -= 1) {
+    const rise = grades[i + 1] - grades[i];
+    heights[i] = clamp(heights[i], heights[i + 1] - rise, heights[i + 1] + rise);
+  }
+  return output.map((q, i) => i === 0 ? start.clone() : i === output.length - 1 ? end.clone() : q.setY(heights[i]));
+}
+
+function profile(points, start, end, groundAt, mode, control) {
+  return gradeProfile(points, (q, t) => {
     const shape = Math.sin(Math.PI * t) ** 2;
     const grade = groundAt(q.x, q.z) + .11;
-    if (control.followGrade) {
-      const descent = .14;
-      const fromStart = start.y - descent * lengths[index];
-      const fromEnd = end.y - descent * (length - lengths[index]);
-      const cut = grade + Math.max(0, control.gradeBias) * .15 * shape;
-      return q.clone().setY(Math.max(fromStart, fromEnd, cut));
-    }
+    if (control.followGrade) return grade + Math.max(0, control.gradeBias) * .15 * shape;
     const offset = control.gradeBias * .28 + (mode === 'elevated' ? control.clearance * .45 : 0);
-    const gradeProgress = mode === 'terrace' ? smooth(clamp(t / .42, 0, 1)) * .5
-      + smooth(clamp((t - .58) / .42, 0, 1)) * .5 : fade;
-    const direct = start.y + (end.y - start.y) * gradeProgress + offset * shape;
-    const rise = Math.max(0, grade - direct) * shape;
-    return q.clone().setY(direct + rise);
-  });
+    const progress = mode === 'terrace' ? smooth(clamp(t / .42, 0, 1)) * .5
+      + smooth(clamp((t - .58) / .42, 0, 1)) * .5 : t;
+    const direct = start.y + (end.y - start.y) * progress + offset * shape;
+    return direct + Math.max(0, grade - direct) * shape;
+  }, start, end);
 }
 
 export function solveApproach(start, portal, obstacles, options) {
@@ -179,10 +216,13 @@ export function solveApproach(start, portal, obstacles, options) {
     const gate = entry.point.clone();
     const fitted = Math.min(width, entry.width);
     if (fitted < 1.55) continue;
-    const forecourt = gate.clone().addScaledVector(entry.normal, Math.max(3.1, fitted * .8 + 1.25));
-    const lead = forecourt.clone().addScaledVector(entry.normal, Math.max(2.5, fitted * .62));
+    const courtDepth = 1.25 + ((options.encounter ?? 35) - 35) * .036;
+    const forecourt = gate.clone().addScaledVector(entry.normal, Math.max(2.9, fitted * .8 + courtDepth));
+    const compression = ((options.threshold ?? 40) - 40) * .035;
+    const lead = forecourt.clone().addScaledVector(entry.normal, Math.max(1.85, fitted * .62 + compression));
     const allBlocks = obstacles
-      .filter((block) => block.from < Math.max(start.y, gate.y) + 2.65 && block.to > Math.min(start.y, gate.y) + .15)
+      .filter((block) => (options.followGrade && block.key === 'seasonal basin') ||
+        (block.from < Math.max(start.y, gate.y) + 2.65 && block.to > Math.min(start.y, gate.y) + .15))
       .map(({ polygon, key }) => ({ polygon, key }));
     const limits = allBlocks.map(({ polygon, key }) => ({ ring: expand(polygon, fitted / 2 + .48), key }));
     const hard = limits.filter(({ ring }) => !inside(start, ring, -.03));
@@ -213,6 +253,7 @@ export function solveApproach(start, portal, obstacles, options) {
     const amount = candidate * (1 + gradeScore * 1.7) + alignment;
     if (best && best.score <= amount) continue;
     const points = profile(densify(curve), start, gate, groundAt, mode, options);
+    if (!points) continue;
     best = { points, entry, width: fitted, score: amount, obstacleCount: allBlocks.length };
   }
   return best ?? null;
@@ -220,7 +261,8 @@ export function solveApproach(start, portal, obstacles, options) {
 
 export function solveThrough(start, end, obstacles, options, via) {
   const { width, sweep, preference, siteCenter } = options;
-  const relevant = obstacles.filter((block) => block.from < Math.max(start.y, end.y) + 2.65 && block.to > Math.min(start.y, end.y) + .15);
+  const relevant = obstacles.filter((block) => (options.followGrade && block.key === 'seasonal basin')
+    || (block.from < Math.max(start.y, end.y) + 2.65 && block.to > Math.min(start.y, end.y) + .15));
   const hard = relevant.map(({ polygon }) => expand(polygon, width / 2 + .48));
   const wide = relevant.map(({ polygon }) => expand(polygon, width / 2 + 1.55));
   if (hard.some((ring) => inside(start, ring, .01) || inside(end, ring, .01))) return null;

@@ -1,10 +1,13 @@
 import * as T from '../vendor/three.js';
+import { networkPalettes, tiers } from '../connections.js';
 
 const finishes = {
   clay: ['#ece7d9', .72], edge: ['#f3eee4', .57], shade: ['#b2b5ae', .71], glass: ['#51686f', .29],
   ground: ['#bfb7a2', .91], earth: ['#897764', .94], path: ['#d3c7b1', .88], green: ['#9da388', .98],
   dark: ['#494a42', .78], sail: ['#e8ddc6', .75], membrane: ['#d8cdb3', .71], water: ['#87abb3', .44],
   ice: ['#b6d9de', .55], patina: ['#987b62', .79],
+  poolBlue: ['#1c91bb', .33], laneBlue: ['#244b85', .51], rinkRed: ['#983f50', .59],
+  marketCanvas: ['#bb644e', .75], marketCanvasAlt: ['#d6a35b', .73],
   contextGround: ['#e6e3d8', .91], contextPath: ['#c9c7bc', .93], contextBlock: ['#d4d0c6', .92],
   contextPark: ['#c9cec1', .97], river: ['#bdcdd0', .6],
   contextHigh: ['#c0c7ca', .86], contextModerate: ['#c7cfca', .9], contextLow: ['#d1d6c9', .94],
@@ -12,6 +15,13 @@ const finishes = {
 const materials = Object.fromEntries(Object.entries(finishes).map(([key, [color, roughness]]) => [
   key, new T.MeshStandardMaterial({ color, roughness, side: T.DoubleSide }),
 ]));
+materials.viewScreen = new T.MeshStandardMaterial({ color: '#8fbac4', roughness: .23, transparent: true,
+  opacity: .41, depthWrite: false, side: T.DoubleSide });
+for (const [name, palette] of Object.entries(networkPalettes)) {
+  for (const tier of Object.keys(tiers)) {
+    materials[`${name}-${tier}`] = new T.MeshBasicMaterial({ color: palette[tier], side: T.DoubleSide, toneMapped: false });
+  }
+}
 export const tau = Math.PI * 2;
 export const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 export const mix = (a, b, t) => a + (b - a) * t;
@@ -33,7 +43,9 @@ export function mesh(parent, geometry, finish, name) {
   object.name = name;
   object.userData.finish = multiple ? finish[0] : finish;
   if (multiple) object.userData.finishes = finish;
-  object.castShadow = true;
+  if (object.material.isMeshBasicMaterial) object.userData.networkColour = true;
+  if (finish === 'viewScreen') object.userData.keepMaterial = true;
+  object.castShadow = finish !== 'viewScreen';
   object.receiveShadow = true;
   parent.add(object);
   return object;
@@ -88,6 +100,46 @@ export function skin(parent, rows, finish, name, { wrap = false, omit } = {}) {
   }
   if (!indices.length) return;
   return mesh(parent, buffer(rows.flatMap((row) => row.flatMap((v) => v.toArray())), indices), finish, name);
+}
+
+export function closedShell(parent, top, bottom, finish, name, wrap = false) {
+  const width = top[0].length;
+  const length = top.length;
+  const layer = width * length;
+  const positions = [...top, ...bottom].flatMap((row) => row.flatMap((q) => q.toArray()));
+  const indices = [];
+  const quad = (a, b, c, d) => indices.push(a, b, c, a, c, d);
+  for (let r = 0; r < (wrap ? length : length - 1); r += 1) {
+    const a = r * width, b = (r + 1) % length * width;
+    for (let c = 0; c < width - 1; c += 1) {
+      const u = a + c, v = b + c;
+      quad(u, u + 1, v + 1, v);
+      quad(u + layer, v + layer, v + 1 + layer, u + 1 + layer);
+    }
+    quad(a, b, b + layer, a + layer);
+    const end = width - 1;
+    quad(b + end, a + end, a + end + layer, b + end + layer);
+  }
+  if (!wrap) {
+    const end = (length - 1) * width;
+    for (let c = 0; c < width - 1; c += 1) {
+      quad(c + 1, c, c + layer, c + 1 + layer);
+      quad(end + c, end + c + 1, end + c + 1 + layer, end + c + layer);
+    }
+  }
+  return mesh(parent, buffer(positions, indices), finish, name);
+}
+
+export function shellBearing(parent, foot, head, along, width, shell, name) {
+  const across = point(along.z, 0, -along.x);
+  const rows = [0, .25, .60, 1].map((t) => {
+    const q = foot.clone().lerp(head, t).addScaledVector(across, Math.sin(Math.PI * t) * width * .11 * shell.rise);
+    const spread = width * (.37 + t * t * shell.rise * .51 + (1 - t) ** 4 * .24);
+    const thickness = Math.min(width * .60, Math.max(shell.gauge, width * .20));
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => q.clone()
+      .addScaledVector(along, u * spread).addScaledVector(across, v * thickness));
+  });
+  return solid(parent, rows, 'shade', name);
 }
 
 export function solid(parent, rows, finish, name) {
