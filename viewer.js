@@ -1,6 +1,6 @@
 import * as T from './vendor/three.js';
 
-export const initialView = () => ({ azimuth: .60, elevation: .63, zoom: 1 });
+export const initialView = () => ({ azimuth: .60, elevation: .63, zoom: 1, panX: 0, panY: 0 });
 
 function cutEdges(model, cut) {
   const positions = [];
@@ -99,10 +99,14 @@ export function createViewer() {
     const aspect = width / height;
     const padding = thumbnail ? 1.02 : 1.08;
     const half = Math.max(vertical, horizontal / aspect) * padding / view.zoom;
-    camera.left = -half * aspect;
-    camera.right = half * aspect;
-    camera.top = half;
-    camera.bottom = -half;
+    // Pan is stored in camera-plane units relative to the fitted view height.
+    const fittedHeight = 2 * half * view.zoom;
+    const shiftX = (view.panX ?? 0) * fittedHeight;
+    const shiftY = (view.panY ?? 0) * fittedHeight;
+    camera.left = -half * aspect + shiftX;
+    camera.right = half * aspect + shiftX;
+    camera.top = half + shiftY;
+    camera.bottom = -half + shiftY;
     camera.near = Math.max(.001, radius * .001);
     camera.far = distance + radius * 4;
     camera.updateProjectionMatrix();

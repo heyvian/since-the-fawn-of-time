@@ -585,25 +585,46 @@ function selectIteration(iteration) {
 
 function bindCanvas(card) {
   const { canvas, iteration } = card;
-  let pointer;
+  const pointers = new Map();
+  function pan(dx, dy) {
+    const view = iteration.view;
+    const span = Math.max(1, canvas.clientHeight) * view.zoom;
+    setView(iteration, {
+      ...view,
+      panX: (view.panX ?? 0) - dx / span,
+      panY: (view.panY ?? 0) + dy / span,
+    });
+  }
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || pointer) return;
+    const touch = event.pointerType === 'touch';
+    if (![0, 1, 2].includes(event.button) || pointers.size >= (touch ? 2 : 1)) return;
+    if (event.button !== 0) event.preventDefault();
     selectIteration(iteration);
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    pointers.set(event.pointerId, {
+      x: event.clientX, y: event.clientY, pan: event.button !== 0 || event.shiftKey,
+    });
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (pointer?.id !== event.pointerId) return;
-    const { azimuth, elevation, zoom } = iteration.view;
-    setView(iteration, {
-      azimuth: azimuth - (event.clientX - pointer.x) * .008,
-      elevation: cap(elevation + (event.clientY - pointer.y) * .008, .08, 1.50),
-      zoom,
-    });
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer) return;
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
+    if (pointers.size === 2) pan(dx / 2, dy / 2);
+    else if (pointer.pan) pan(dx, dy);
+    else {
+      const view = iteration.view;
+      setView(iteration, {
+        ...view,
+        azimuth: view.azimuth - dx * .008,
+        elevation: cap(view.elevation + dy * .008, .08, 1.50),
+      });
+    }
   });
-  canvas.addEventListener('lostpointercapture', () => { pointer = undefined; });
+  canvas.addEventListener('lostpointercapture', (event) => pointers.delete(event.pointerId));
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
     setView(iteration, { ...iteration.view, zoom: cap(iteration.view.zoom * Math.exp(-event.deltaY * .001), .65, 3.2) });
@@ -613,8 +634,17 @@ function bindCanvas(card) {
     const change = deltas[event.key];
     if (!change) return;
     event.preventDefault();
-    const { azimuth, elevation, zoom } = iteration.view;
-    setView(iteration, { azimuth: azimuth + change[0], elevation: cap(elevation + change[1], .08, 1.50), zoom: cap(zoom + change[2], .65, 3.2) });
+    if (event.shiftKey && event.key.startsWith('Arrow')) {
+      pan(change[0] * 185, -change[1] * 185);
+      return;
+    }
+    const view = iteration.view;
+    setView(iteration, {
+      ...view,
+      azimuth: view.azimuth + change[0],
+      elevation: cap(view.elevation + change[1], .08, 1.50),
+      zoom: cap(view.zoom + change[2], .65, 3.2),
+    });
   });
 }
 
@@ -643,7 +673,7 @@ function makeCard(iteration) {
       </details>
     </header>
     <div class="viewport">
-      <canvas tabindex="0" role="img" aria-label="Interactive 3D view of iteration ${letter(iteration)}. Use arrow keys to orbit and plus or minus to zoom."></canvas>
+      <canvas tabindex="0" role="img" aria-label="Interactive 3D view of iteration ${letter(iteration)}. Use arrow keys to orbit, Shift plus arrow keys to pan, and plus or minus to zoom."></canvas>
       <span class="view-label">${icon('cube')} 3D MODEL</span>
       <span class="fallback" hidden></span>
       <span class="viewport-scale" hidden></span>
