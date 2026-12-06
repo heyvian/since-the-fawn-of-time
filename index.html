@@ -3,12 +3,132 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Since the Fawn of Time</title>
+    <meta name="theme-color" content="#f7f6f2">
+    <meta name="description" content="A parametric design studio for architectural massing studies.">
+    <title>Fawn of Time — Concept Studio</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
-    <main>
-      <h1>Since the Fawn of Time</h1>
-      <p>A parametric building generator in development.</p>
+    <header class="masthead">
+      <a class="brand" href="./" aria-label="Fawn of Time home">
+        <span class="brand-mark" data-icon="layers"></span>
+        <span>Fawn of Time<span class="brand-caption">ARCHITECTURE STUDIO</span></span>
+      </a>
+      <div class="header-actions">
+        <span class="save-status"><span></span><span id="save-status">Saved on this device</span></span>
+        <button class="button button-outline" id="open-import" type="button"><span data-icon="upload"></span> Import reference</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <header class="intro">
+        <div>
+          <h1>Concept studio</h1>
+          <p>Shape a building concept and study its variations.</p>
+        </div>
+        <div class="view-toggle" role="group" aria-label="Workspace layout">
+          <button type="button" id="compare-mode" aria-pressed="true"><span data-icon="columns"></span> Side by side</button>
+          <button type="button" id="single-mode" aria-pressed="false"><span data-icon="square"></span> Single view</button>
+        </div>
+      </header>
+
+      <div class="concept-bar">
+        <label for="concept-select">BUILDING</label>
+        <select id="concept-select" aria-label="Building concept"></select>
+        <button class="icon-button" id="rename-concept" type="button" title="Rename building" aria-label="Rename building"><span data-icon="edit"></span></button>
+        <button class="button button-outline" id="new-concept" type="button"><span data-icon="plus"></span> New building</button>
+      </div>
+
+      <div class="workbench">
+        <aside class="sidebar" aria-label="Building controls">
+          <div class="sidebar-title">
+            <span data-icon="sliders"></span>
+            <h2>Building setup</h2>
+            <span class="active-letter" id="active-letter" aria-label="Active iteration"></span>
+          </div>
+          <div class="sidebar-body">
+            <section class="preset-section" aria-labelledby="preset-heading">
+              <h3 id="preset-heading">BUILDING PRESET</h3>
+              <div id="presets" class="presets"></div>
+              <div id="model-presets"></div>
+            </section>
+            <section class="parameter-section" aria-labelledby="parameter-heading">
+              <div class="section-heading">
+                <h3 id="parameter-heading">DESIGN PARAMETERS</h3>
+                <button class="text-button" type="button" id="reset-parameters"><span data-icon="reset"></span> Reset</button>
+              </div>
+              <div id="parameters"></div>
+              <div class="parameter ground-select">
+                <label for="grounding">Ground connection</label>
+                <select id="grounding"></select>
+              </div>
+            </section>
+            <section class="references-section" id="references-section" aria-labelledby="references-heading" hidden>
+              <h3 id="references-heading">SKETCH REFERENCES</h3>
+              <div id="references"></div>
+            </section>
+          </div>
+        </aside>
+
+        <section class="study" aria-labelledby="study-title">
+          <header class="study-header">
+            <div>
+              <h2 id="study-title">Design iterations</h2>
+              <p id="study-count"></p>
+            </div>
+            <div class="study-actions">
+              <button class="button button-outline link-views" type="button" id="link-views" aria-pressed="true"><span data-icon="link"></span><span class="link-label">Link views</span></button>
+              <button class="button button-primary" type="button" id="add-iteration"><span data-icon="plus"></span> Add iteration</button>
+            </div>
+          </header>
+          <div class="single-select-wrap" id="single-select-wrap" hidden>
+            <label for="single-select">Iteration</label>
+            <select id="single-select"></select>
+          </div>
+          <div id="iterations" class="iterations"></div>
+          <p class="viewport-help"><span data-icon="mouse"></span> Drag to orbit · Scroll to zoom</p>
+        </section>
+      </div>
+      <div id="toast" class="toast" role="status" hidden></div>
     </main>
+
+    <dialog id="concept-dialog" aria-labelledby="concept-title">
+      <form id="concept-form">
+        <div class="dialog-header">
+          <h2 id="concept-title">New building</h2>
+          <button class="icon-button" type="button" data-close="concept-dialog" aria-label="Close"><span data-icon="x"></span></button>
+        </div>
+        <label class="form-field">Building name <input id="concept-name" type="text" required maxlength="70"></label>
+        <label class="form-field" id="concept-preset-field">Starting form <select id="concept-preset"></select></label>
+        <div class="dialog-actions"><button class="button button-primary" type="submit" id="concept-submit">Create building</button></div>
+      </form>
+    </dialog>
+    <dialog id="import-dialog" aria-labelledby="import-title">
+      <div class="dialog-header">
+        <h2 id="import-title">Import reference</h2>
+        <button class="icon-button" type="button" data-close="import-dialog" aria-label="Close"><span data-icon="x"></span></button>
+      </div>
+      <p>Add a sketch to your workspace or use a 3D model as the form for the active iteration.</p>
+      <label class="dropzone" id="dropzone">
+        <span class="drop-icon" data-icon="upload"></span>
+        <strong>Choose a file or drop it here</strong>
+        <span>PNG, JPG, WebP, GIF, GLB, OBJ or STL · Up to 25 MB</span>
+        <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.glb,.obj,.stl">
+      </label>
+      <div class="reference-source">
+        <button class="button button-outline" type="button" id="studio-arena"><span data-icon="arena"></span> Load Studio III arena</button>
+        <span>Source model from the West Village study</span>
+      </div>
+      <p id="import-feedback" role="status" hidden></p>
+    </dialog>
+    <dialog id="sketch-dialog" aria-labelledby="sketch-title">
+      <div class="dialog-header">
+        <h2 id="sketch-title">Sketch reference</h2>
+        <button class="icon-button" type="button" data-close="sketch-dialog" aria-label="Close"><span data-icon="x"></span></button>
+      </div>
+      <img id="sketch-image" alt="">
+    </dialog>
+    <script type="module" src="./app.js"></script>
   </body>
 </html>

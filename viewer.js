@@ -1,0 +1,92 @@
+import * as T from './vendor/three.js';
+
+export const initialView = () => ({ azimuth: .60, elevation: .63, zoom: 1 });
+
+export function createViewer() {
+  let renderer;
+  try {
+    renderer = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  } catch {
+    return null;
+  }
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.2;
+  renderer.setClearColor(0, 0);
+
+  const scene = new T.Scene();
+  const camera = new T.OrthographicCamera();
+  const hemisphere = new T.HemisphereLight('#fff9e8', '#aa9b86', 2.05);
+  scene.add(hemisphere);
+  const key = new T.DirectionalLight('#fff2dc', 2.45);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.normalBias = .07;
+  key.shadow.bias = -.00025;
+  scene.add(key, key.target);
+
+  const clear = (canvas) => canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+
+  function draw(canvas, model, view, thumbnail = false) {
+    const { clientWidth, clientHeight } = canvas;
+    if (!clientWidth || !clientHeight || !model) return;
+    const ratio = Math.min(devicePixelRatio || 1, 1.6);
+    const width = Math.round(clientWidth * ratio);
+    const height = Math.round(clientHeight * ratio);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    if (renderer.domElement.width !== width || renderer.domElement.height !== height) {
+      renderer.setSize(width, height, false);
+    }
+    scene.add(model);
+    const bounds = new T.Box3().setFromObject(model);
+    const center = bounds.getCenter(new T.Vector3());
+    const size = bounds.getSize(new T.Vector3());
+    const radius = Math.max(1, size.length() * .5);
+    const distance = radius * 3.35;
+    const direction = new T.Vector3(
+      Math.sin(view.azimuth) * Math.cos(view.elevation), Math.sin(view.elevation),
+      Math.cos(view.azimuth) * Math.cos(view.elevation),
+    );
+    camera.position.copy(center).addScaledVector(direction, distance);
+    camera.lookAt(center);
+    camera.updateMatrixWorld(true);
+    let horizontal = 0;
+    let vertical = 0;
+    for (const x of [bounds.min.x, bounds.max.x]) {
+      for (const y of [bounds.min.y, bounds.max.y]) {
+        for (const z of [bounds.min.z, bounds.max.z]) {
+          const point = new T.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+          horizontal = Math.max(horizontal, Math.abs(point.x));
+          vertical = Math.max(vertical, Math.abs(point.y));
+        }
+      }
+    }
+    const aspect = width / height;
+    const padding = thumbnail ? 1.02 : 1.08;
+    const half = Math.max(vertical, horizontal / aspect) * padding / view.zoom;
+    camera.left = -half * aspect;
+    camera.right = half * aspect;
+    camera.top = half;
+    camera.bottom = -half;
+    camera.near = Math.max(.001, radius * .001);
+    camera.far = distance + radius * 4;
+    camera.updateProjectionMatrix();
+
+    key.position.copy(center).addScaledVector(new T.Vector3(-.65, 1.15, .55), radius * 2);
+    key.target.position.copy(center);
+    Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, near: .01, far: radius * 6 });
+    key.shadow.camera.updateProjectionMatrix();
+
+    renderer.render(scene, camera);
+    const context = canvas.getContext('2d');
+    clear(canvas);
+    context.drawImage(renderer.domElement, 0, 0);
+    scene.remove(model);
+  }
+
+  return { clear, draw };
+}
