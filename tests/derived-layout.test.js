@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Box3, Group, Vector3 } from '../vendor/three.js';
+import { Box3, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from '../vendor/three.js';
 import { buildDefaults } from '../build-study.js';
 import { climateDefaults } from '../climate.js';
 import { routeDefaults, towerLinkDefaults } from '../connections.js';
 import { siteCells } from '../design/cells.js';
 import { districtRoutes } from '../design/district-routes.js';
-import { buildJunctionDeck, districtSurface } from '../design/deck-junctions.js';
+import { buildJunctionDeck, districtSurface, renderSurveySurface } from '../design/deck-junctions.js';
 import { addCellField, beadPanel, beadSurface } from '../design/envelope.js';
 import { supportClears } from '../design/supports.js';
 import { inCell } from '../design/site.js';
@@ -366,6 +366,58 @@ test('paving trims at the surveyed at-grade seam and continues beneath a separat
     }
   }
   assert.ok([...edges.values()].every((count) => count === 2));
+  disposeModel(host);
+});
+
+test('a sloped main walk and acute branches share an unbroken deck and guard perimeter', () => {
+  const ctx = { districtSurface: () => undefined, shell: shellFor({}) };
+  const points = Array.from({ length: 25 }, (_, i) => point(i - 12, 4 + (i - 12) * .035, 0));
+  const route = { points, start: points[0], source: {}, through: true, tier: 'low' };
+  const branches = [[7, 1], [16, -1]].map(([at, side]) => {
+    const start = points[at];
+    const link = Array.from({ length: 15 }, (_, i) => start.clone().add(point(i * .57, i * .018, i * .43 * side)));
+    return { route: { points: link, start, source: {}, width: 2.4 }, widthAt: () => 2.4 };
+  });
+  const host = new Group();
+  const { loops, paving } = buildJunctionDeck(host, route, () => 3.8, .3, 'path', ctx, branches);
+  assert.equal(host.children.length, 1);
+  assert.equal(loops.length, 1);
+  const top = loops[0];
+  for (const { route: branch } of branches) {
+    assert.equal(branch.walkSurface, route.walkSurface);
+    assert.ok(branch.points.every((q) => route.walkSurface(q)));
+    const seam = branch.points[0].clone().lerp(branch.points.find((q) => Math.abs(q.z) > 1.9), 1.9 / 2.15);
+    // The centre of the branch mouth belongs to the pavement interior.
+    assert.ok(top.every((a, i) => {
+      const b = top[(i + 1) % top.length];
+      const axis = b.clone().sub(a).setY(0);
+      const t = Math.max(0, Math.min(1, seam.clone().sub(a).setY(0).dot(axis) / axis.lengthSq()));
+      return a.clone().lerp(b, t).setY(0).distanceTo(seam.clone().setY(0)) > .68;
+    }));
+  }
+  const indices = host.children[0].geometry.index.array;
+  const edges = new Map();
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.slice(i, i + 3);
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+      const edge = edges.get(key) ?? { count: 0, winding: 0 };
+      edge.count += 1;
+      edge.winding += u < v ? 1 : -1;
+      edges.set(key, edge);
+    }
+  }
+  assert.ok([...edges.values()].every(({ count, winding }) => count === 2 && winding === 0));
+  const survey = { tiers: { low: { mesh: {
+    positions: [-10, 3.8, -8, 10, 3.8, -8, 10, 3.8, 8, -10, 3.8, 8],
+    indices: [0, 2, 1, 0, 3, 2],
+  } } } };
+  const trimmed = new Mesh(renderSurveySurface(survey, 'low', paving), new MeshBasicMaterial());
+  const probe = new Raycaster(point(0, 10, 0), point(0, -1, 0));
+  assert.equal(probe.intersectObject(trimmed).length, 0);
+  probe.ray.origin.z = 7.5;
+  assert.ok(probe.intersectObject(trimmed).length > 0);
+  disposeModel(trimmed);
   disposeModel(host);
 });
 

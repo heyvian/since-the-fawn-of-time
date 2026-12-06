@@ -6,8 +6,8 @@ import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mes
 import { branchAt, gradeProfile, inside, publicGradeLimit, routeMetrics, solveApproach, solveThrough, sweptCrossings } from './routes.js';
 import { arrivalForm, renderRouteProgramme } from './route-programme.js';
 import { renderEncounterLinks } from './public-realm.js';
-import { buildJunctionDeck, districtSurface } from './deck-junctions.js';
-import { landingRailJoins, segmentedGuards } from './guard-bands.js';
+import { buildJunctionDeck, districtSurface, renderSurveySurface } from './deck-junctions.js';
+import { guardBand, landingRailJoins, segmentedGuards } from './guard-bands.js';
 import { fitRouteBearings } from './supports.js';
 import { terraceUnderside } from './terrace-clearance.js';
 import { printApplies } from './envelope.js';
@@ -162,9 +162,9 @@ export function renderContext(parent, site, tunnels = []) {
       }
     }
     mesh(root, buffer(positions, indices), 'contextGround', 'Maya terrain · registered grade');
-    for (const [key, tier] of Object.entries(source.tiers)) {
+    for (const key of Object.keys(source.tiers)) {
       const kind = tiers[key].label;
-      mesh(root, buffer(tier.mesh.positions, tier.mesh.indices), networkFinish(site.palette, key), `${kind} network · sampled Maya deck`);
+      mesh(root, renderSurveySurface(source, key, site.joinedPaving?.[key]), networkFinish(site.palette, key), `${kind} network · sampled Maya deck`);
     }
     if (source.water.indices.length) mesh(root, buffer(source.water.positions, source.water.indices), 'river', 'Bow River');
   } else {
@@ -469,6 +469,98 @@ function promenadeRails(parent, route, routes, ctx) {
   }
 }
 
+function junctionRails(parent, { loops, sides }, route, branches, ctx) {
+  const gates = [route.through ? null : route.entry, ...branches.map((branch) => branch.entry)].filter(Boolean);
+  const joins = gates.flatMap((entry) => entry.railJoins ?? []);
+  const mouths = branches.flatMap(({ points, width }) => points.slice(0, -1).flatMap((a, i) => {
+    if (horizontalDistance(a, points[0]) > route.width / 2 + width + 2) return [];
+    const b = points[i + 1];
+    const axis = b.clone().sub(a).setY(0);
+    return [{ a, b, axis, width }];
+  }));
+  const crossesMouth = (q, outward) => mouths.some(({ a, b, axis, width }) => {
+    if (Math.abs(axis.dot(outward)) < .24 * axis.length()) return false;
+    const t = clamp(q.clone().sub(a).setY(0).dot(axis) / Math.max(1e-8, axis.lengthSq()), 0, 1);
+    const onApproach = a.clone().lerp(b, t);
+    return Math.abs(q.y - onApproach.y) < 1.2 && horizontalDistance(q, onApproach) < width / 2 - .08;
+  });
+  const atJoin = (q) => joins.find(({ point }) => q.distanceTo(point) < .40)?.point ?? q;
+  const nearEntrance = (q, outward, entry) => {
+    const local = q.clone().sub(entry.point);
+    return Math.abs(local.y) < .22 && Math.abs(local.dot(entry.normal)) < (entry.deck ? 1.25 : .40)
+      && Math.abs(local.dot(entry.tangent)) < entry.width / 2 + .30 && outward.dot(entry.normal) < -.24;
+  };
+  const host = group(parent, 'Guard along the joined walkway perimeter');
+  for (const loop of loops) {
+    const edges = loop.flatMap((a, i) => {
+      const b = loop[(i + 1) % loop.length];
+      const outward = point(a.z - b.z, 0, b.x - a.x).normalize();
+      const count = Math.ceil(horizontalDistance(a, b) / .72);
+      return Array.from({ length: count }, (_, j) => {
+        const start = a.clone().lerp(b, j / count);
+        const end = a.clone().lerp(b, (j + 1) / count);
+        const mid = start.clone().lerp(end, .5);
+        // Clip edges along a survey seam are inside the public walk. Only the
+        // sweep sides own an exposed guard edge.
+        const alongSide = sides.some(([a, b]) => {
+          const axis = b.clone().sub(a).setY(0);
+          if (Math.abs(axis.dot(outward)) > axis.length() * .16) return false;
+          const t = clamp(mid.clone().sub(a).setY(0).dot(axis) / Math.max(1e-8, axis.lengthSq()), 0, 1);
+          return horizontalDistance(mid, a.clone().lerp(b, t)) < .035;
+        });
+        const district = [.18, .72].every((distance) =>
+          ctx.districtSurface(mid.clone().addScaledVector(outward, distance), .18 + distance * .08));
+        const across = mid.clone().addScaledVector(outward, .12);
+        const opening = crossesMouth(mid, outward) || gates.some((entry) => nearEntrance(mid, outward, entry));
+        const obstructed = ctx.obstacles.some(({ polygon, from, to }) => mid.y + 1.12 > from
+          && mid.y < to && inside(mid, polygon, -.16));
+        const exposed = alongSide && !opening && !obstructed && mid.y - ctx.groundAt(mid.x, mid.z) > .80;
+        return { start, end, exposed, guard: exposed && !district && !route.walkSurface(across, .48) };
+      });
+    });
+    // A short survey mismatch between two guards cannot serve as a route opening.
+    const firstGuard = edges.findIndex(({ guard }) => guard);
+    if (firstGuard < 0) continue;
+    let gap = [];
+    for (let i = 1; i <= edges.length; i += 1) {
+      const edge = edges[(firstGuard + i) % edges.length];
+      if (!edge.guard) { gap.push(edge); continue; }
+      if (gap.every(({ exposed }) => exposed)
+        && gap.reduce((length, { start, end }) => length + horizontalDistance(start, end), 0) < .70) {
+        for (const part of gap) part.guard = true;
+      }
+      gap = [];
+    }
+    const opening = edges.findIndex(({ guard }) => !guard);
+    let stations = [];
+    const append = (q) => {
+      if (!stations.length || horizontalDistance(stations.at(-1), q) >= .09) stations.push(q);
+    };
+    const flush = () => {
+      guardBand(host, stations, ctx.params);
+      stations = [];
+    };
+    if (opening < 0) {
+      for (const { start } of edges) append(start);
+      if (stations.length > 2 && horizontalDistance(stations.at(-1), stations[0]) < .09) stations.pop();
+      guardBand(host, stations, ctx.params, true);
+      continue;
+    }
+    for (let i = 1; i <= edges.length; i += 1) {
+      const { start, end, guard } = edges[(opening + i) % edges.length];
+      if (!guard) { flush(); continue; }
+      if (!stations.length) append(atJoin(start));
+      append(end);
+      if (!edges[(opening + i + 1) % edges.length].guard) {
+        const terminal = atJoin(end);
+        if (stations.length > 1 && horizontalDistance(stations.at(-2), terminal) < .09) stations.pop();
+        if (stations.length && horizontalDistance(stations.at(-1), terminal) < .09) stations[stations.length - 1] = terminal;
+        else append(terminal);
+      }
+    }
+  }
+}
+
 export function renderNetwork(parent, routes, ctx) {
   const root = group(parent, 'Fixed site routes and thresholds');
   ctx.socialLinks = renderEncounterLinks(root, routes, ctx, (tier) => networkFinish(ctx.palette, tier));
@@ -478,27 +570,34 @@ export function renderNetwork(parent, routes, ctx) {
     const depth = ctx.detail ? ctx.detail.depth / 100 : .31;
     const finish = networkFinish(ctx.palette, route.tier);
     if (route.landingShape && route.entry.solidBay === false) route.landingShape.finish = 'path';
-    buildJunctionDeck(host, route, (t) => adjustedWidth(route, t), depth, finish, ctx);
-    for (const link of [route.branch, route.secondLobby].filter(Boolean)) {
+    const branches = [route.branch, route.secondLobby].filter(Boolean).map((link) => {
       if (link.landingShape && link.entry.solidBay === false) link.landingShape.finish = 'path';
       const profile = { ...link, nominal: link.width, through: false };
-      const width = (t) => adjustedWidth(profile, t) + link.width * .23 * (1 - Math.min(1, t * 5));
-      // A shallow crown at the common paving seam keeps the two display skins
-      // from occupying the same plane where the branch meets the main walk.
-      const blend = link.networkPort ? link.points
-        : link.points.map((q, i) => q.clone().setY(q.y + Math.max(0, 1 - i / 5) * .026));
+      const joined = !link.networkPort && !route.tunnel
+        && route.points[link.startIndex]?.distanceTo(link.points[0]) < .025;
+      const widthAt = (t) => adjustedWidth(profile, t) + (joined ? link.width * .23 * (1 - Math.min(1, t * 5)) : 0);
+      const paving = { ...link, tier: route.tier, source: route.source, start: link.points[0] };
+      return { link, route: paving, widthAt, joined };
+    });
+    const joined = branches.filter((branch) => branch.joined);
+    const perimeter = buildJunctionDeck(host, route, (t) => adjustedWidth(route, t), depth, finish, ctx, joined);
+    for (const { link, route: paving, widthAt, joined } of branches) {
       const branch = group(host, link === route.secondLobby ? 'Low network access to the second lobby' : 'Public branch to programme');
-      const paving = { ...link, source: route.source, start: blend[0], points: blend };
-      buildJunctionDeck(branch, paving, width, depth, finish, ctx);
+      if (!joined) buildJunctionDeck(branch, paving, widthAt, depth, finish, ctx);
       link.walkSurface = paving.walkSurface;
       if (link === route.secondLobby || link.landingShape) {
-        const approach = { ...route, ...link, outlet: null, tunnel: null, through: false, points: blend, nominal: link.width };
-        promenadeRails(branch, approach, routes.filter((item) => item !== route), ctx);
+        const approach = { ...route, ...link, outlet: null, tunnel: null, through: false, nominal: link.width };
+        if (!joined) promenadeRails(branch, approach, routes.filter((item) => item !== route), ctx);
         fitRouteBearings(branch, approach, ctx, depth);
       }
     }
     renderRouteProgramme(host, route, routes, ctx, (t) => adjustedWidth(route, t), finish);
-    if (!route.tunnel) promenadeRails(host, route, routes, ctx);
+    if (joined.length) {
+      ctx.joinedPaving ??= {};
+      ctx.joinedPaving[route.tier] = perimeter.paving;
+      junctionRails(host, perimeter, route, joined.map(({ route }) => route), ctx);
+    }
+    else if (!route.tunnel) promenadeRails(host, route, routes, ctx);
     if (route.tunnel) lining(host, route, ctx.detail);
     else if (route.settings.mode === 'fabric') routeCanopy(host, route, ctx);
     if (!route.tunnel) fitRouteBearings(host, route, ctx, depth);
