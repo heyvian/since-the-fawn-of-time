@@ -418,6 +418,11 @@ export function renderNetwork(parent, routes, ctx) {
         length = 0;
         const base = ctx.groundAt(q.x, q.z) + .06;
         if (q.y - base < 1.15 || ctx.districtSurface(q)) continue;
+        if ([route.start, route.outlet].some((port) => port && horizontalDistance(q, port) < 12)) {
+          const side = lateral(route.points, i);
+          const closeToDeck = [-.85, 0, .85].some((offset) => ctx.districtSurface(q.clone().addScaledVector(side, offset), 1.28));
+          if (closeToDeck) continue;
+        }
         const clashes = routes.some((other) => other !== route && other.points.some((p) => p.y > base && p.y < q.y - .45
           && horizontalDistance(p, q) < other.width * .50 + .45));
         if (clashes) continue;

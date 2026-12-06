@@ -1,6 +1,6 @@
 import { ShapeUtils, Vector2 } from '../vendor/three.js';
 import clipping from '../vendor/clipper.js';
-import { buffer, clamp, horizontalDistance, lateral, mesh, mix, point } from './geometry.js';
+import { buffer, clamp, horizontalDistance, lateral, mesh, mix, point, smooth } from './geometry.js';
 import { shellArch } from '../shell-study.js';
 
 const nearby = .38;
@@ -200,21 +200,23 @@ function separatePointContacts(cap, vertices, levels) {
 export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
   const { points } = route;
   const last = points.length - 1;
+  const ports = [route.start, route.outlet].filter(Boolean);
+  const onSurvey = ctx.districtSurface;
   const sections = points.map((q, i) => {
     const normal = lateral(points, i);
     const w = widthAt(i / last);
-    const flare = route.source.registered ? .52 * Math.max(0, 1 - horizontalDistance(q, route.start) / 5.75,
-      route.outlet ? 1 - horizontalDistance(q, route.outlet) / 5.75 : 0) : 0;
-    return [-1, 1].map((sign) => q.clone().addScaledVector(normal, sign * (w / 2 + flare)));
+    const distance = Math.min(...ports.map((port) => horizontalDistance(q, port)));
+    const rollIn = route.source.registered && distance < 4.8 && onSurvey(q)
+      ? mix(.23, 1, smooth(distance / 4.8)) : 1;
+    const flare = route.source.registered ? .52 * Math.max(0, 1 - distance / 5.75) * rollIn : 0;
+    return [-1, 1].map((sign) => q.clone().addScaledVector(normal, sign * (w / 2 * rollIn + flare)));
   });
   const faces = surveyedFaces(ctx.survey);
-  const onSurvey = ctx.districtSurface;
   const vertices = [];
   const levels = [];
   const cap = [];
   const byPosition = new Map();
   const fragments = [];
-  const ports = [route.start, route.outlet].filter(Boolean);
   const seams = ports.map(() => []);
   function vertex([x, z], q, thickness) {
     const key = Math.round(x * 1e5) + ',' + Math.round(z * 1e5);
