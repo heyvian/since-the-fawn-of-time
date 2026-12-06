@@ -151,6 +151,8 @@ export function renderCourtyard(parent, study, ctx) {
     }
     const z0 = -depth * .23;
     for (const height of [.20, .42, .66]) beam(host, local(width * .44, z0 - .24, height), local(width * .44, z0 + .24, height), .05, 'shade', 'Pool ladder rung', 6);
+    if (width > 3.5) ctx.walks.push({ points: [-.31, -.13, .13, .31].map((u) => local(width * u, depth / 2 + .43, .03)),
+      width: .46, count: 2, speed: .76, hold: { kind: 'poolside', seconds: 12, facing: study.center } });
   } else {
     for (const [fraction, finish] of [[-.27, 'laneBlue'], [0, 'rinkRed'], [.27, 'laneBlue']]) {
       beam(host, local(-width * .47, depth * fraction, -.054), local(width * .47, depth * fraction, -.054),
@@ -161,6 +163,9 @@ export function renderCourtyard(parent, study, ctx) {
     for (let j = 0; j < circle.length; j += 1) beam(host, circle[j], circle[(j + 1) % circle.length], .041, 'rinkRed', 'Centre ice circle', 4);
     skin(host, [rim, rim.map((q) => q.clone().setY(y + .85))], 'edge', 'Rink perimeter boards',
       { wrap: true, omit: (_, i) => [30, 31, 0, 1].includes(i) });
+    const loop = Array.from({ length: 33 }, (_, i) => local(Math.cos(i / 32 * tau) * width * .32,
+      Math.sin(i / 32 * tau) * depth * .37, -.08));
+    ctx.walks.push({ points: loop, width: .62, speed: 1.83, count: 3, loop: true });
   }
   const seating = group(host, pool ? 'Public pool seating' : 'Skate changing benches');
   for (const side of [-1, 1]) {

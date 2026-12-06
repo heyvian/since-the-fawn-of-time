@@ -197,6 +197,7 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
   const plazas = publicUse && encounter > 43 ? Math.round(encounter / 39) : 0;
   const budget = Math.round(settings.furnishings / 100 * (points.length > 36 ? 5 : 3)) + plazas;
   route.furniture = [];
+  route.stays = [];
   route.plazas = 0;
   route.patinaCells = 0;
   route.weatherShelters = 0;
@@ -234,6 +235,7 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
         && horizontalDistance(station, spot) < widthAt(at / last) * .5 + depth * .42);
       if (intrudes || placed.some(({ point, radius }) => Math.abs(point.y - q.y) < 2.6
         && horizontalDistance(point, spot) < radius + length * .52)
+        || footprint.some((point) => ctx.districtSurface(point))
         || !clearOfMass(footprint, ctx.obstacles, q.y, kind === 'stall' ? 2.6 : 1.1)
         || [...others, ...(ctx.socialLinks ?? [])].some((r) => r.points.some((station) => Math.abs(station.y - q.y) < 2.6
           && horizontalDistance(station, spot) < r.width * .55 + depth * .55))) continue;
@@ -241,6 +243,12 @@ export function renderRouteProgramme(parent, route, routes, ctx, widthAt, finish
       tile(layby, spot.clone().addScaledVector(across, -sign * .18).setY(q.y - .055), along,
         depth + .51, .18, length, finish, 'Paved terrace');
       furnish(layby, kind, spot, along, across, ctx.shell);
+      if (['stall', 'plaza', 'bench'].includes(kind)) {
+        const mid = q.clone().addScaledVector(across, sign * (width / 2 - .24));
+        const dest = spot.clone().addScaledVector(across, -sign * (kind === 'stall' ? .72 : .69));
+        route.stays.push({ index: i, kind: kind === 'stall' ? 'market' : 'terrace',
+          capacity: kind === 'bench' ? 2 : 3, points: [q, mid, dest], facing: spot });
+      }
       if (kind === 'plaza') route.plazas += 1;
       if (kind === 'plaza' || kind === 'bench') {
         const roofSafe = footprint.every((v) => ctx.envelopeAllowance(v.clone().setY(v.y + 2.9)));

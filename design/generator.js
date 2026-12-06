@@ -6,7 +6,7 @@ import { shellFor } from '../shell-study.js';
 import { presets, formDetails, importedDefaults } from './catalog.js';
 import { environmentFor, renderEnvironment } from './environment.js';
 import { prepareForm, renderForm } from './forms.js';
-import { renderOccupants } from './occupants.js';
+import { networkWalks, renderOccupants } from './occupants.js';
 import { clamp, group, horizontalDistance, lateral, point } from './geometry.js';
 import { createSite, fitForm, layoutNetwork, renderContext, renderGround, renderNetwork } from './site.js';
 import { hull, makeLanding, routeMetrics } from './routes.js';
@@ -121,9 +121,7 @@ export function generate(iteration, imported, detailing) {
   if (type !== 'imported') root.userData.arrivalView = renderForm(form, type, ctx.params, ctx, plan, gates, solarPanels);
   if (detail) measureClearances(form, routes);
   renderNetwork(root, routes, ctx);
-  const approachWalks = routes.filter(({ tunnel, points }) => !tunnel && points.length > 5).map(({ points, width }) =>
-    ({ points: points.slice(2, -2), width, count: Math.min(4, Math.max(2, Math.round(points.length / 20))) }));
-  renderOccupants(root, [...approachWalks, ...ctx.walks]);
+  renderOccupants(root, [...networkWalks(routes, ctx), ...ctx.walks]);
   renderContext(root, ctx, routes.filter(({ tunnel }) => tunnel).map(({ tunnel, width }) => ({ ...tunnel, width })));
   root.userData.environmentFit = renderEnvironment(root, solarPanels, routes, ctx);
   root.userData.solarLight = request.climate?.shadows ? environment.climate.sun : null;
@@ -155,9 +153,9 @@ export function generate(iteration, imported, detailing) {
     courtyard: plan.basin ? { x: plan.basin.center.x, z: plan.basin.center.z, width: plan.basin.width,
       depth: plan.basin.depth, use: plan.basin.use, ring: plan.basin.ring.map((q) => [q.x, q.z]) } : undefined,
     paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure, sourceJunction, outletJunction,
-      entrance, furniture, use, plazas, patinaCells, weatherShelters }) => ({
+      entrance, furniture, use, plazas, patinaCells, weatherShelters, pavement }) => ({
       tier, port: start.toArray(), endPort: outlet?.toArray(), points: points.map((q) => [q.x, q.z]),
-      sourceJunction, outletJunction,
+      sourceJunction, outletJunction, pavement,
       entrance, furniture, use, plazas, patinaCells, weatherShelters, threshold: entry?.landing,
       alternateLevel: entry?.alternateLevel, lift: Boolean(entry?.lift),
       profile: points.map((q) => q.y),

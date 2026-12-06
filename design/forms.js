@@ -431,8 +431,9 @@ function podiumProgram(parent, p, ctx, plan, doors) {
 
   const upper = plan.podium.at(-1);
   const entryWalk = upper.outer.map((q, i) => q.clone().lerp(upper.inner[i], .70).setY(q.y + .025));
+  const footprints = plan.pair.map(({ rings }) => hull(rings[Math.min(upper.level, rings.length - 1)]));
   const safeWalk = (q, i) => !upper.cut?.includes(i) && !upper.cut?.includes((i + entryWalk.length - 1) % entryWalk.length)
-    && !plan.pair.some(({ rings }) => inside(q, hull(rings[Math.min(upper.level, rings.length - 1)]), -1.0));
+    && !footprints.some((polygon) => inside(q, polygon, -1.0));
   const first = entryWalk.findIndex((q, i) => !safeWalk(q, i));
   const stretches = [[]];
   for (let j = 1; j <= entryWalk.length; j += 1) {
@@ -452,8 +453,8 @@ function podiumProgram(parent, p, ctx, plan, doors) {
     const j = (i + upper.outer.length) % upper.outer.length;
     return upper.outer[j].clone().lerp(upper.inner[j], .36);
   }
-  const footprints = plan.pair.map(({ rings }) => hull(rings[Math.min(upper.level, rings.length - 1)]));
   const used = [];
+  const marketWalks = [];
   const total = upper.outer.length;
   for (let i = 0; i < total / 2 && used.length < p.rooms; i += 1) {
     const j = (start + 4 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 2 + total) % total;
@@ -471,6 +472,13 @@ function podiumProgram(parent, p, ctx, plan, doors) {
     if (p.scenario === 'market') {
       renderMarketStall(weather, q, axis, inward, ctx.shell,
         clamp(horizontalDistance(upper.outer[j], upper.inner[j]) / 4.7, .56, .90));
+      const approach = stretches.find((segment) => segment.includes(entryWalk[j]));
+      if (approach) {
+        const i = approach.indexOf(entryWalk[j]);
+        const path = i > 2 ? approach.slice(Math.max(0, i - 6), i + 1) : approach.slice(i, i + 7).reverse();
+        if (path.length > 2) marketWalks.push({ points: path, width: .68, speed: .88, count: 3,
+          hold: { kind: 'market', seconds: 15, facing: q } });
+      }
       continue;
     }
     const room = group(weather, `${use} ${i + 1}`);
@@ -479,6 +487,7 @@ function podiumProgram(parent, p, ctx, plan, doors) {
       span, p.scenario === 'closed' ? 2.34 : .86, .45, p.scenario === 'closed' ? 'shade' : 'patina', use);
     part.rotation.y = Math.atan2(inward.x, inward.z);
   }
+  if (marketWalks.length) ctx.walks.push(marketWalks[0]);
   parent.userData.adaptableBays = used.length;
   return { from: station(start + 2).setY(high.point.y + 1.64), to: low.point.clone().lerp(high.point, .74).setY(high.point.y + 1.35) };
 }
@@ -716,6 +725,10 @@ function renderArena(parent, p, ctx, plan, doors, solarPanels) {
     const b = a.clone().addScaledVector(high.normal, -.89);
     beam(meeting, a, b, .44, 'shade', 'Waiting bench', 4);
   }
+  const waiting = [-.63, -.29, .19, .51].map((u) => meetingCenter.clone().addScaledVector(high.tangent, seatRadius * u)
+    .addScaledVector(high.normal, seatRadius * .30).setY(ground + .39));
+  ctx.walks.push({ points: waiting, width: .64, speed: .83, count: p.scenario === 'event' ? 4 : 2,
+    hold: { kind: 'waiting terrace', seconds: 17, facing: high.point } });
   const gate = group(concourse, 'Recessed ticket doors');
   for (let i = -1; i <= 1; i += 1) {
     const latch = curb.clone().addScaledVector(high.tangent, i * 1.35).setY(ground + .42);
@@ -939,6 +952,10 @@ function renderVenue(parent, p, ctx, plan, doors, solarPanels) {
       const q = landing.clone().addScaledVector(side, (i - 1.5) * scale * .17).addScaledVector(approach, -.27);
       beam(art, q, q.clone().addScaledVector(side, Math.sin(i * 1.7) * .56).setY(q.y + 1.35 + .38 * i), .22, 'patina', 'Installation blade', 5);
     }
+    const overlooks = [-.52, -.20, .28, .48].map((u) => landing.clone().addScaledVector(side, u * scale)
+      .addScaledVector(approach, scale * .37));
+    ctx.walks.push({ points: overlooks, width: .62, speed: .77, count: p.scenario === 'festival' ? 4 : 3,
+      hold: { kind: 'exhibition', seconds: 18, facing: landing } });
   }
   const casino = doors.find(({ owner, tier }) => owner === 'casino' && tier === 'moderate') ?? gallery?.end;
   if (casino) {

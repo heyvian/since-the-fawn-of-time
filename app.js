@@ -619,6 +619,7 @@ function refreshModel(card) {
   if (card.model) {
     card.model.getObjectByName('Surrounding site').visible = iteration.siteContext !== false;
     paintMaterials(card);
+    if (peopleEnabled(iteration)) animatePeople();
   }
   card.element.querySelector('.drawings-button').disabled = !card.model;
   if (iteration === active() && state.mode === 'build') renderBuildReadout(card.model?.userData);
@@ -666,23 +667,31 @@ function queue(iteration, geometry = false, appearance = false) {
   });
 }
 
-let peopleTimer;
+let peopleFrame;
+let previousPeopleFrame = 0;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const peopleEnabled = (iteration) => iteration.peopleFlow ?? !reducedMotion.matches;
 function animatePeople() {
-  if (peopleTimer) return;
-  peopleTimer = setTimeout(() => {
-    peopleTimer = undefined;
-    const visible = [...cards.values()].filter(({ element, canvas, iteration, model }) =>
-      iteration.peopleFlow && model && element.isConnected && canvas.clientWidth && canvas.clientHeight);
-    if (!visible.length || document.hidden) return;
-    if (!document.querySelector('dialog[open]')) {
-      const time = performance.now() / 1000;
-      for (const card of visible) {
-        card.model.getObjectByName('People for scale').userData.move(time);
-        queue(card.iteration);
+  if (peopleFrame || document.hidden) return;
+  peopleFrame = requestAnimationFrame((now) => {
+    peopleFrame = undefined;
+    const activeCards = [...cards.values()].filter(({ element, canvas, iteration, model }) =>
+      peopleEnabled(iteration) && model && element.isConnected && canvas.clientWidth && canvas.clientHeight);
+    const elapsed = now - previousPeopleFrame;
+    if (elapsed >= 40) {
+      previousPeopleFrame = now;
+      if (!document.querySelector('dialog[open]')) {
+        for (const card of activeCards) {
+          const area = card.canvas.getBoundingClientRect();
+          if (area.bottom < 0 || area.top > window.innerHeight) continue;
+          card.peopleTime = (card.peopleTime ?? 0) + Math.min(.20, elapsed / 1000);
+          card.model.getObjectByName('People for scale').userData.move(card.peopleTime);
+          queue(card.iteration);
+        }
       }
     }
-    animatePeople();
-  }, 100);
+    if (activeCards.length) animatePeople();
+  });
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) animatePeople(); });
 
@@ -815,19 +824,18 @@ function makeCard(iteration) {
     </footer>
     <div class="iteration-tools">
       <button class="text-button drawings-button" type="button" aria-haspopup="dialog">Annotated drawings</button>
-      <button class="text-button people-button" type="button" aria-pressed="${Boolean(iteration.peopleFlow)}" title="Animate 1.70 m scale figures">People flow</button>
+      <button class="text-button people-button" type="button" aria-pressed="${peopleEnabled(iteration)}" title="Play or pause 1.70 m scale figures">People flow</button>
       <span class="finish-caption" hidden><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-study-name"></span></span>
     </div>`;
   const canvas = element.querySelector('canvas');
   const card = { element, canvas, iteration };
   const people = element.querySelector('.people-button');
   people.onclick = () => {
-    iteration.peopleFlow = !iteration.peopleFlow;
+    iteration.peopleFlow = !peopleEnabled(iteration);
     people.setAttribute('aria-pressed', String(iteration.peopleFlow));
     if (iteration.peopleFlow) animatePeople();
     save();
   };
-  if (iteration.peopleFlow) animatePeople();
   element.querySelector('.drawings-button').onclick = () => openStudyDrawings(card, viewer, concept().iterations[0], concept().name, state.mode);
   const context = element.querySelector('.context-button');
   context.onclick = () => {

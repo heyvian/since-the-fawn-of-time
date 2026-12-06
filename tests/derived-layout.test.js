@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Box3, Vector3 } from '../vendor/three.js';
+import { Box3, Group, Vector3 } from '../vendor/three.js';
 import { buildDefaults } from '../build-study.js';
 import { climateDefaults } from '../climate.js';
 import { routeDefaults, towerLinkDefaults } from '../connections.js';
 import { siteCells } from '../design/cells.js';
 import { districtRoutes } from '../design/district-routes.js';
+import { buildJunctionDeck, districtSurface } from '../design/deck-junctions.js';
 import { inCell } from '../design/site.js';
 import { point } from '../design/geometry.js';
 import { gradeProfile, publicGradeLimit, routeMetrics } from '../design/routes.js';
 import { applyMaterialStudy, clearMaterialStudy, defaultMaterialStudy } from '../materials.js';
 import { buildModel, disposeModel, presets } from '../models.js';
 import { surveyFor } from '../parcel-layout.js';
+import { shellFor } from '../shell-study.js';
 
 function iteration(preset) {
   const definition = presets[preset];
@@ -265,14 +267,52 @@ test('shell settings reshape preset assemblies while fixed routes retain their g
     }
     const people = revised.getObjectByName('People for scale');
     assert.ok(people.userData.previewContext && people.children.length >= 2);
-    const person = people.children[0];
+    const visitors = people.children.filter(({ userData }) => userData.activity === 'walking');
+    const person = people.children.find(({ userData }) => userData.activity !== 'walking');
     near(new Box3().setFromObject(person).getSize(new Vector3()).y, 1.70, .05);
-    const before = person.position.clone();
+    const before = visitors.map((visitor) => visitor.position.clone());
     people.userData.move(1);
-    near(person.position.distanceTo(before), 1.22, .05);
+    assert.ok(visitors.some((visitor, i) => visitor.position.distanceTo(before[i]) > .6));
+    const destination = { tower: 'market', casino: 'exhibition', arena: 'waiting terrace' }[preset];
+    people.userData.move(4);
+    assert.ok(people.children.filter(({ userData }) => userData.activity === destination).length >= 2);
+    assert.ok([10, 13, 16, 19, 24, 31].some((seconds) => {
+      people.userData.move(seconds);
+      return people.children.some(({ userData }) => userData.destination === destination && userData.activity === 'walking');
+    }));
     disposeModel(baseline);
     disposeModel(revised);
   }
+});
+
+test('paving trims at the surveyed at-grade seam and continues beneath a separated deck', () => {
+  const rectangle = (from, to, level) => ({ mesh: {
+    positions: [from, level, -4, to, level, -4, to, level, 4, from, level, 4],
+    indices: [0, 1, 2, 0, 2, 3],
+  } });
+  const survey = { tiers: { low: rectangle(-7, 1.25, 0), high: rectangle(3, 5, 3) } };
+  const ctx = { survey, districtSurface: districtSurface(survey), shell: shellFor({}) };
+  const points = [-2, 0, 1, 2, 3, 4, 5, 7].map((x) => point(x, 0, 0));
+  const route = { points, start: points[0], source: { registered: true } };
+  const host = new Group();
+  buildJunctionDeck(host, route, () => 3, .3, 'path', ctx);
+  const { geometry } = host.children[0];
+  const box = new Box3().setFromObject(host);
+  near(box.min.x, 1.25);
+  near(box.max.x, 7);
+  assert.ok(route.sourceJunction.every(([x, y]) => Math.abs(x - 1.25) < .0001 && y === 0));
+  assert.ok(route.pavement.some((piece) => piece[0].some(([x]) => x === 4)));
+  const edges = new Map();
+  const { array } = geometry.index;
+  for (let i = 0; i < array.length; i += 3) {
+    const [a, b, c] = array.slice(i, i + 3);
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+  }
+  assert.ok([...edges.values()].every((count) => count === 2));
+  disposeModel(host);
 });
 
 test('finish changes preserve mesh positions and restore the clay model', () => {

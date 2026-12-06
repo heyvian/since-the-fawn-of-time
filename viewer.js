@@ -60,6 +60,7 @@ export function createViewer() {
 
   const cutLine = new T.LineBasicMaterial({ color: '#552a3b' });
   const clear = (canvas) => canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  const framing = new WeakMap();
 
   function draw(canvas, model, view, thumbnail = false, options = {}) {
     const { clientWidth, clientHeight } = canvas;
@@ -75,17 +76,23 @@ export function createViewer() {
       renderer.setSize(width, height, false);
     }
     scene.add(model);
-    const bounds = new T.Box3().makeEmpty();
-    for (const part of model.children) {
-      if (!part.userData.previewContext) bounds.union(new T.Box3().setFromObject(part));
+    if (!framing.has(model)) {
+      const whole = new T.Box3().makeEmpty();
+      for (const part of model.children) {
+        if (!part.userData.previewContext) whole.union(new T.Box3().setFromObject(part));
+      }
+      const focus = model.getObjectByName('Form');
+      const card = whole.clone();
+      if (focus?.children.length) {
+        const body = new T.Box3().setFromObject(focus);
+        const near = body.getSize(new T.Vector3()).multiplyScalar(.23);
+        near.y *= .28;
+        card.intersect(body.expandByVector(near));
+      }
+      framing.set(model, { whole, card });
     }
-    const focus = model.getObjectByName('Form');
-    if (!options.width && focus?.children.length) {
-      const body = new T.Box3().setFromObject(focus);
-      const near = body.getSize(new T.Vector3()).multiplyScalar(.23);
-      near.y *= .28;
-      bounds.intersect(body.expandByVector(near));
-    }
+    const { whole, card } = framing.get(model);
+    const bounds = options.width ? whole : card;
     const center = bounds.getCenter(new T.Vector3());
     const size = bounds.getSize(new T.Vector3());
     const radius = Math.max(1, size.length() * .5);

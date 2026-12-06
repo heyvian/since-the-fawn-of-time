@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "vendor": "esbuild three-vendor.js --bundle --minify --format=esm --legal-comments=inline --outfile=vendor/three.js && cp node_modules/three/LICENSE vendor/THREE-LICENSE.txt && cp node_modules/rhino3dm/rhino3dm.module.min.js vendor/rhino3dm.js && cp node_modules/rhino3dm/rhino3dm.wasm vendor/rhino3dm.wasm",
+    "vendor": "esbuild three-vendor.js --bundle --minify --format=esm --legal-comments=inline --outfile=vendor/three.js && esbuild clipper-lib --bundle --minify --format=esm --legal-comments=inline --outfile=vendor/clipper.js && cp node_modules/three/LICENSE vendor/THREE-LICENSE.txt && cp node_modules/rhino3dm/rhino3dm.module.min.js vendor/rhino3dm.js && cp node_modules/rhino3dm/rhino3dm.wasm vendor/rhino3dm.wasm",
     "test": "node --test",
     "start": "python3 -m http.server 3000 --bind 127.0.0.1"
   },
   "dependencies": {
+    "clipper-lib": "6.4.2",
     "rhino3dm": "8.35.0",
     "three": "0.183.2"
   },

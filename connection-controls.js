@@ -191,7 +191,7 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
     } else context.ellipse(...pixel([x, z]), width * scale / 2, depth * scale / 2, 0, 0, Math.PI * 2);
     context.fill();
   }
-  for (const { tier, points, mode, landing } of plan.paths) {
+  for (const { tier, points, mode, landing, pavement } of plan.paths) {
     const colour = networkColour(plan.palette, tier);
     context.strokeStyle = colour;
     context.fillStyle = colour;
@@ -201,17 +201,18 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
     context.lineWidth = { high: 7, moderate: 5, low: 3.5 }[tier];
     context.setLineDash(mode === 'off' ? [5, 5] : []);
     context.beginPath();
-    for (const [i, point] of points.entries()) {
-      if (i === 0) context.moveTo(...pixel(point));
-      else context.lineTo(...pixel(point));
+    if (pavement?.length) {
+      for (const piece of pavement) {
+        for (const ring of piece) {
+          ring.forEach((q, i) => i ? context.lineTo(...pixel(q)) : context.moveTo(...pixel(q)));
+          context.closePath();
+        }
+      }
+      context.fill('evenodd');
+    } else {
+      points.forEach((q, i) => i ? context.lineTo(...pixel(q)) : context.moveTo(...pixel(q)));
+      context.stroke();
     }
-    const line = context.lineWidth;
-    context.strokeStyle = '#6e685a';
-    context.lineWidth = line + 2;
-    context.stroke();
-    context.lineWidth = line;
-    context.strokeStyle = colour;
-    context.stroke();
     if (mode === 'off' || !landing || !points.length) continue;
     context.beginPath();
     context.arc(...pixel(landing), context.lineWidth + 1.5, 0, 2 * Math.PI);
