@@ -217,9 +217,9 @@ export function solveApproach(start, portal, obstacles, options) {
     const fitted = Math.min(width, entry.width);
     if (fitted < 1.55) continue;
     const courtDepth = 1.25 + ((options.encounter ?? 35) - 35) * .036;
-    const forecourt = gate.clone().addScaledVector(entry.normal, Math.max(2.9, fitted * .8 + courtDepth));
+    const forecourt = gate.clone().addScaledVector(entry.normal, options.compact ? 1.65 : Math.max(2.9, fitted * .8 + courtDepth));
     const compression = ((options.threshold ?? 40) - 40) * .035;
-    const lead = forecourt.clone().addScaledVector(entry.normal, Math.max(1.85, fitted * .62 + compression));
+    const lead = forecourt.clone().addScaledVector(entry.normal, options.compact ? 1.12 : Math.max(1.85, fitted * .62 + compression));
     const allBlocks = obstacles
       .filter((block) => (options.followGrade && block.key === 'seasonal basin') ||
         (block.from < Math.max(start.y, gate.y) + 2.65 && block.to > Math.min(start.y, gate.y) + .15))
@@ -326,12 +326,13 @@ export function makeLanding(ring, index, y, width, owner) {
   return { point: q, normal, tangent: direction, width, index: i, owner };
 }
 
-export function branchAt(route, target, obstacles, options) {
+export function branchAt(route, target, obstacles, options, clear = false) {
   let best;
   const stride = Math.max(1, Math.floor(route.length / 22));
   for (let i = stride; i < route.length - stride; i += stride) {
     const threshold = solveApproach(route[i], target, obstacles, options);
     if (!threshold || (best && best.score <= threshold.score)) continue;
+    if (clear && sweptCrossings(threshold.points, () => threshold.width, obstacles, threshold.entry.owner).length) continue;
     best = { ...threshold, startIndex: i, direction: tangent(route, i) };
   }
   return best;

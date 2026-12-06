@@ -221,7 +221,7 @@ export function renderCourtyard(parent, study, ctx) {
   if (!water) {
     solid(host, [atHeight(ring, y - .23), atHeight(ring, y)], use === 'garden' ? 'green' : 'path', 'Court surface');
     if (use === 'maze') {
-      const passages = ctx.routes.flatMap((route) => [route, route.branch].filter(Boolean));
+      const passages = ctx.routes.flatMap((route) => [route, route.branch, route.secondLobby].filter(Boolean));
       const gates = districtRoutes.tower.map(({ bearing }) => (bearing * Math.PI / 180 - angle) % tau);
       const rows = width > 6.6 && depth > 9 ? [.93, .63, .35] : [.90, .46];
       for (const [level, factor] of rows.entries()) {

@@ -92,7 +92,9 @@ export function addCellField(quad, normal, kind, p, seed, cladding, add, allowan
     const lift = cladding ? .08 + relief : -.025 + relief;
     const place = (u, v) => envelopeCell(quad, u, v);
     const pane = cell.map(([u, v]) => [mix(hub[0], u, space), mix(hub[1], v, space), lift]);
-    if (profile) {
+    if (profile?.printed && !cladding) {
+      glazedCell(profile, cell, pane, relief, add);
+    } else if (profile) {
       for (let i = 0; i < cell.length; i += 1) {
         const j = (i + 1) % cell.length;
         beadPatch(profile, [[...cell[i], 0], [...cell[j], 0], pane[j], pane[i]], 0, add);
@@ -132,24 +134,29 @@ export function printApplies(p, cladding) {
 const roundSection = [0, .025, .07, .16, .31, .5, .69, .84, .93, .975, 1];
 const detailedSection = [0, .009, .025, .06, .115, .19, .28, .39, .5, .61, .72, .81, .885, .94, .975, .991, 1];
 
-export function beadSurface(quad, normal, p, { floor, column, columns = 1, count, coreAt, fade, sectionAt, normalAt, breaks = [] }, allows) {
+export function beadSurface(quad, normal, p, { floor, column, columns = 1, count, coreAt, fade, sectionAt, normalAt, breaks = [], glassAt, phase }, allows) {
   const perFloor = beadsFor(p);
-  const peak = Math.min(1.6, Math.abs(quad[1].y - quad[0].y) / perFloor * .34) * p.printAmount / 100;
-  const bottom = floor * perFloor, top = bottom + perFloor;
-  const courseAt = (v) => Math.floor(bottom + perFloor * v);
+  const height = Math.abs(quad[1].y - quad[0].y);
+  const bottom = (phase?.[0] ?? floor) * perFloor, top = (phase?.[1] ?? floor + 1) * perFloor;
+  const span = Math.max(1e-6, top - bottom);
+  const peak = Math.min(1.6, height / span * .34) * p.printAmount / 100;
+  const courseAt = (v) => Math.floor(bottom + span * v);
   const seamAt = (v) => startSeam(p, courseAt(v));
   const stations = [0, 1];
+  const layers = [];
   const section = !p.printAmount ? [] : perFloor <= 2 ? detailedSection : roundSection;
   for (let i = Math.floor(bottom); i < top; i += 1) {
+    if (i > bottom + 1e-7 && i < top - 1e-7) layers.push((i - bottom) / span);
     for (const f of section) {
-      const t = (i + f - bottom) / perFloor;
+      const t = (i + f - bottom) / span;
       if (t > 1e-7 && t < 1 - 1e-7 && t > stations.at(-2) + 1e-7) stations.splice(-1, 0, t);
     }
   }
+  const baseAt = sectionAt ?? ((u, v) => envelopeCell(quad, u, v));
   const at = (u, v, relief = 0, course = courseAt(v)) => {
-    const q = sectionAt ? sectionAt(u, v) : envelopeCell(quad, u, v);
+    const q = baseAt(u, v);
     const direction = coreAt ? q.clone().sub(coreAt(v)).setY(0).normalize() : normalAt ? normalAt(u) : normal;
-    const fraction = clamp(bottom + perFloor * v - course, 0, 1);
+    const fraction = clamp(bottom + span * v - course, 0, 1);
     const arc = 2 * fraction - 1;
     const polar = (column + u * columns) / count;
     const seam = startSeam(p, course);
@@ -181,7 +188,9 @@ export function beadSurface(quad, normal, p, { floor, column, columns = 1, count
     }
     return [...cuts.sort((a, b) => a - b).filter((value, i) => i === 0 || value - cuts[i - 1] > 1e-7), 1];
   }
-  return { at, stations, courseAt, seamCuts };
+  return { at, stations, courseAt, seamCuts, baseAt, glassAt, normal, height, layers, breaks,
+    startsOnLayer: Math.abs(bottom - Math.round(bottom)) < 1e-7, endsOnLayer: Math.abs(top - Math.round(top)) < 1e-7,
+    printed: p.printAmount > 0 };
 }
 
 // Clip in façade coordinates so panels, glazing and returns use the same bead sections.
@@ -196,7 +205,7 @@ function trim(points, axis, value, sign) {
   });
 }
 
-export function beadPatch(profile, points, type, add) {
+export function beadPatch(profile, points, type, add, place = ([u, v, relief], course) => profile.at(u, v, relief, course)) {
   const minY = Math.min(...points.map((p) => p[1]));
   const maxY = Math.max(...points.map((p) => p[1]));
   for (let i = 1; i < profile.stations.length; i += 1) {
@@ -209,12 +218,67 @@ export function beadPatch(profile, points, type, add) {
     const cuts = profile.seamCuts(middle);
     for (let j = 1; j < cuts.length; j += 1) {
       const face = trim(trim(strip, 0, cuts[j - 1], 1), 0, cuts[j], -1);
-      if (face.length >= 3 && polygonArea(face) > 1e-10) add(face.map(([u, v, relief]) => profile.at(u, v, relief, course)), type);
+      if (face.length >= 3 && polygonArea(face) > 1e-10) add(face.map((coords) => place(coords, course)), type);
+    }
+  }
+}
+
+function glazedCell(profile, outer, pane, relief, add) {
+  const u0 = pane.reduce((sum, [u]) => sum + u, 0) / pane.length;
+  const v0 = pane.reduce((sum, [, v]) => sum + v, 0) / pane.length;
+  const origin = profile.baseAt(u0, v0);
+  const across = profile.baseAt(1, v0).sub(profile.baseAt(0, v0));
+  const up = profile.baseAt(u0, 1).sub(profile.baseAt(u0, 0));
+  const normal = across.clone().cross(up).normalize();
+  if (normal.dot(profile.normal) < 0) normal.negate();
+  const glassAt = profile.glassAt ?? ((u, v) => origin.clone().addScaledVector(across, u - u0)
+    .addScaledVector(up, v - v0).addScaledVector(normal, -.025));
+  const glass = ([u, v]) => glassAt(u, v);
+  for (const [i, [u, v]] of outer.entries()) {
+    const j = (i + 1) % outer.length;
+    const frame = [[u, v, 0, 0], [...outer[j], 0, 0],
+      [pane[j][0], pane[j][1], relief, 1], [pane[i][0], pane[i][1], relief, 1]];
+    beadPatch(profile, frame, 3, add, ([x, y, depth, seat], course) => {
+      const rim = profile.at(x, y, 0, course);
+      // The broad frame follows the print, then returns to the planar glass edge.
+      const lip = profile.at(x, y, depth, course);
+      if (!(seat > 0)) return rim;
+      return lip.lerp(glassAt(x, y), seat ** 4);
+    });
+  }
+  if (!profile.glassAt) add(pane.map(glass), 1);
+
+  const half = Math.min(.06, .016 / Math.max(.16, profile.height));
+  const splits = [0, ...profile.breaks, 1];
+  const strips = profile.layers.map((v) => [pane, v - half, v + half, glass]);
+  const rim = ([u, v]) => profile.at(u, v);
+  if (profile.startsOnLayer) strips.push([outer, 0, half * 2, rim]);
+  if (profile.glassAt && profile.endsOnLayer) strips.push([outer, 1 - half * 2, 1, rim]);
+  for (const [shape, low, high, place] of strips) {
+    const band = trim(trim(shape, 1, low, 1), 1, high, -1);
+    if (band.length < 3) continue;
+    for (let i = 1; i < splits.length; i += 1) {
+      const strip = trim(trim(band, 0, splits[i - 1], 1), 0, splits[i], -1);
+      if (strip.length < 3 || polygonArea(strip) < 1e-9) continue;
+      const back = strip.map(place);
+      const front = back.map((q) => q.clone().addScaledVector(normal, .023));
+      add(front, 4);
+      for (let j = 0; j < front.length; j += 1) {
+        const k = (j + 1) % front.length;
+        add([back[j], back[k], front[k], front[j]], 4);
+      }
     }
   }
 }
 
 export function beadPanel(profile, cladding, framed, relief, add, joint = 0, jointType = 0) {
+  if (!cladding && profile.printed) {
+    const x = framed ? .13 : Math.max(.035, joint);
+    const y = framed ? .085 : .018;
+    const pane = box.map(([u, v]) => [mix(x, 1 - x, u), mix(y, 1 - y, v)]);
+    glazedCell(profile, box, pane, relief, add);
+    return;
+  }
   if (!framed && !relief && !joint) {
     beadPatch(profile, box.map(([u, v]) => [u, v, 0]), cladding ? 0 : 1, add);
     return;

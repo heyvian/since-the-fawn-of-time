@@ -4,7 +4,7 @@ import { climateAt, climateControls, climateSource, months } from './climate.js'
 import { researchPrinciples } from './research.js';
 import { shellProfiles, shellSliders } from './shell-study.js';
 import { openStudyDrawings } from './study-drawings.js';
-import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog } from './materials.js';
+import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog, massingGlazing, resolveMaterialStudy } from './materials.js';
 import { renderMaterialControls } from './material-controls.js';
 import { buildDefaults } from './build-study.js';
 import { critique, critiqueSources } from './design/catalog.js';
@@ -76,9 +76,8 @@ function loadState() {
             const defaults = buildingSettings(preset, site);
             iteration.site = site;
             const finish = defaultMaterialStudy(preset);
-            iteration.materialStudies = iteration.materialStudies?.length ? iteration.materialStudies.map((study) => ({
-              ...finish, ...study, zones: { ...finish.zones, ...study.zones },
-            })) : [finish];
+            iteration.materialStudies = iteration.materialStudies?.length
+              ? iteration.materialStudies.map((study) => resolveMaterialStudy(study, preset)) : [finish];
             iteration.activeMaterial ??= iteration.materialStudies[0].id;
             const build = buildDefaults();
             iteration.build = { ...build, ...iteration.build, crossings: { ...build.crossings, ...iteration.build?.crossings } };
@@ -380,6 +379,10 @@ function renderFormBrief(iteration, changed) {
   host.append(selectField('form-language', 'Form language', Object.fromEntries(Object.entries(languages).map(([key, { label }]) => [key, label])),
     p.language, (language) => { p.language = language; describe(); changed(true); }), sources);
   describe();
+  host.append(selectField('form-glazing', 'Glazing in massing', massingGlazing, iteration.form.glazing, (value) => {
+    iteration.form.glazing = value;
+    changed(true);
+  }));
   inspectorSection(host, 'Shell geometry', [selectField('shell-profile', 'Shell section', shellProfiles, p.shellProfile,
     (value) => { p.shellProfile = value; changed(true); }), ...shellSliders.map((spec) => sliderRow('form-shell', spec, p, () => changed(false)))]);
   if (!brief) return;
@@ -422,7 +425,7 @@ function renderEnvelope(iteration, changed) {
     choose('windowPattern', 'Glazing relief distribution', reliefPatterns),
   ]);
   inspectorSection(host, 'Printed courses', [
-    choose('printScope', 'Apply bead profile to', printScopes),
+    choose('printScope', 'Apply printed courses to', printScopes),
     tune(['printAmount', 'Bead relief', 0, 100, '%']),
     selectField('envelope-beadsPerFloor', 'Beads per floor', beadOptions, beadsFor(p) === .5 ? '.5' : String(beadsFor(p)),
       (value) => { p.beadsPerFloor = Number(value); changed(true); }),

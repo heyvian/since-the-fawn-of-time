@@ -24,7 +24,7 @@ export function supportClears(foot, head, radius, ctx, own, extra = []) {
       .multiplyScalar(radius + .28))];
     return probes.some((offset) => ctx.districtSurface(q.clone().add(offset).setY(mid.y), clearance + axis.length() * .11));
   })) return false;
-  const routes = [...ctx.routes.flatMap((route) => [route, route.branch].filter(Boolean)), ...(ctx.socialLinks ?? []), ...extra];
+  const routes = [...ctx.routes.flatMap((route) => [route, route.branch, route.secondLobby].filter(Boolean)), ...(ctx.socialLinks ?? []), ...extra];
   const intervals = Math.ceil(foot.distanceTo(head) / .46);
   for (let i = 0; i <= intervals; i += 1) {
     const q = foot.clone().lerp(head, i / Math.max(1, intervals));

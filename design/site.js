@@ -296,8 +296,26 @@ export function layoutNetwork(type, iteration, ctx, plan) {
       entry.landing = settings.landing === 'auto'
         ? entry.owner === 'podium' ? 'balcony' : entry.owner ? 'interior' : 'ground' : settings.landing;
     }
+    let secondLobby;
+    if (tier === 'low' && plan.otherLobby && ['west', 'east'].includes(entry?.owner)) {
+      const target = plan.otherLobby(entry, points[Math.floor(points.length / 2)]);
+      const branchOptions = { ...options, compact: true, width: Math.min(2.65, options.width) };
+      const narrow = { ...branchOptions, width: Math.min(1.95, options.width) };
+      secondLobby = branchAt(points, target, plan.obstacles, branchOptions, true) ?? branchAt(points, target, plan.obstacles, narrow, true);
+      if (!secondLobby) {
+        const other = plan.otherLobby(entry, outlet);
+        const arrival = solveApproach(outlet, other, plan.obstacles, branchOptions)
+          ?? solveApproach(outlet, other, plan.obstacles, narrow);
+        if (arrival && !sweptCrossings(arrival.points, () => arrival.width, plan.obstacles, arrival.entry.owner).length) {
+          secondLobby = { ...arrival, networkPort: outlet };
+        }
+      }
+      if (secondLobby) {
+        Object.assign(secondLobby.entry, { width: secondLobby.width, tier, landing: 'interior', program: 'Residential lobby' });
+      }
+    }
     routes.push({ tier, source, settings, use: routeUseFor(type, tier, settings), start, outlet: main ? outlet : null, points, width: approach?.width ?? options.width,
-      through: Boolean(main), entry, branch, failure, tunnel, choice, nominal: source.width, ...routeMetrics({ points }) });
+      through: Boolean(main), entry, branch, secondLobby, failure, tunnel, choice, nominal: source.width, ...routeMetrics({ points }) });
   }
   return routes;
 }
@@ -357,7 +375,7 @@ function lining(parent, route, detail) {
 
 function promenadeRails(parent, route, routes, ctx) {
   const { points } = route;
-  const others = routes.flatMap((r) => r === route ? [r.branch].filter(Boolean) : [r, r.branch].filter(Boolean));
+  const others = routes.flatMap((r) => (r === route ? [r.branch, r.secondLobby] : [r, r.branch, r.secondLobby]).filter(Boolean));
   for (const sign of [-1, 1]) {
     const sections = points.map((q, i) => {
       const width = adjustedWidth(route, i / (points.length - 1));
@@ -387,13 +405,21 @@ export function renderNetwork(parent, routes, ctx) {
     const depth = ctx.detail ? ctx.detail.depth / 100 : .31;
     const finish = networkFinish(ctx.palette, route.tier);
     buildJunctionDeck(host, route, (t) => adjustedWidth(route, t), depth, finish, ctx);
-    if (route.branch) {
-      const width = (t) => route.branch.width * mix(1.23, 1, Math.min(1, t * 5));
+    for (const link of [route.branch, route.secondLobby].filter(Boolean)) {
+      const width = (t) => link.width * mix(1.23, 1, Math.min(1, t * 5));
       // A shallow crown at the common paving seam keeps the two display skins
       // from occupying the same plane where the branch meets the main walk.
-      const blend = route.branch.points.map((q, i) => q.clone().setY(q.y + Math.max(0, 1 - i / 5) * .026));
-      const branch = group(host, 'Public branch to programme');
-      buildJunctionDeck(branch, { ...route.branch, source: route.source, start: blend[0], points: blend }, width, depth, finish, ctx);
+      const blend = link.networkPort ? link.points
+        : link.points.map((q, i) => q.clone().setY(q.y + Math.max(0, 1 - i / 5) * .026));
+      const branch = group(host, link === route.secondLobby ? 'Low network access to the second lobby' : 'Public branch to programme');
+      const paving = { ...link, source: route.source, start: blend[0], points: blend };
+      buildJunctionDeck(branch, paving, width, depth, finish, ctx);
+      link.walkSurface = paving.walkSurface;
+      if (link === route.secondLobby) {
+        const approach = { ...route, ...link, outlet: null, tunnel: null, through: false, points: blend, nominal: link.width };
+        promenadeRails(branch, approach, routes.filter((item) => item !== route), ctx);
+        fitRouteBearings(branch, approach, ctx, depth);
+      }
     }
     renderRouteProgramme(host, route, routes, ctx, (t) => adjustedWidth(route, t), finish);
     if (!route.tunnel) promenadeRails(host, route, routes, ctx);

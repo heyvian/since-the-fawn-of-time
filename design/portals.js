@@ -27,7 +27,7 @@ export function fitPortal(body, port, floor, width) {
   const lo = jamb(-1), hi = jamb(1);
   return {
     column: port.index, datum: port.point.y, normal: port.normal, width,
-    row, next, previous: body.rings[floor - 1], head, lo, hi,
+    row, next, previous: body.rings[floor - 1], head, lo, hi, floor, pitch: body.pitch,
   };
 }
 
@@ -43,10 +43,6 @@ export function portalFraction(portal, columnIndex) {
   const count = portal.row.length;
   const index = columnIndex + Math.round((portal.column - columnIndex) / count) * count;
   return (index - portal.lo) / (portal.hi - portal.lo);
-}
-
-export function portalHeadAt(portal, t) {
-  return portal.head - (portal.archRise ?? 0) * (2 * t - 1) ** 2;
 }
 
 export function portalBreaks(portal, reverse = false) {

@@ -33,6 +33,8 @@ export const entranceForms = { auto: 'Explore compatible forms', shell: 'Shell a
   lobby: 'Glazed arrival lobby', colonnade: 'Columned entrance', terrace: 'Open landing', plain: 'Paving only' };
 export const routeStudyDefaults = { use: 'auto', landing: 'auto', entrance: 'auto', variation: 0, furnishings: 56 };
 export const bridgeLayouts = { parallel: 'Parallel', cross: 'Criss-cross in plan', staggered: 'Parallel, alternating sides' };
+export const bridgePlans = { straight: 'Straight', bow: 'Single bow' };
+export const terraceDoorTypes = { auto: 'Best fit', glass: 'Prefer glazed bays', solid: 'Prefer solid cladding' };
 export const reliefPatterns = { even: 'Even', random: 'Seeded random', top: 'Stronger near the top', bottom: 'Stronger near the base' };
 export const glazingStyles = { original: 'Original glazing', full: 'Floor-to-ceiling glass', framed: 'Deep frames' };
 export const roofUses = { plain: 'Roof terrace', patio: 'Public patio', walk: 'Roof walk' };
@@ -54,7 +56,7 @@ export function panelSizesFor({ fieldScale = 40, claddingPanelSize, glazingPanel
     glazingPanelSize: glazingPanelSize === undefined ? legacySize : glazingPanelSize,
   };
 }
-export const towerStudyDefaults = { towerLean: 0, podiumCut: 0, cutBearing: 0, atriumOpening: 70, atriumSpread: 65,
+export const towerStudyDefaults = { towerLean: 0, podiumCut: 0, cutBearing: 0, atriumOpening: 70, atriumSpread: 65, terraceDoor: 'auto',
   claddingRelief: 0, claddingPattern: 'even', windowRelief: 0, windowPattern: 'even', glazingStyle: 'original',
   roofUse: 'plain', crownForm: 'blade', roofWind: 50, contextEcho: 0, roofGrowth: 62, roofRise: 57,
   towerSpiral: 0, towerSlump: 0, towerPlacement: 0, towerSpacing: 46, claddingField: 'grid', glazingField: 'grid', ...panelSizesFor(),
@@ -95,8 +97,8 @@ export const tiers = {
 };
 
 export const towerLinkDefaults = {
-  sky: { mode: 'rigid', layout: 'parallel', count: 2, level: 36, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
-  roof: { mode: 'off', width: 5.5, sweep: 33, perimeter: 86, crown: 5, tension: 66, pressure: 65, sag: 20 },
+  sky: { mode: 'rigid', layout: 'parallel', plan: 'bow', count: 2, level: 36, spacing: 13, width: 4.8, sweep: 25, perimeter: 82, crown: 4, tension: 58, pressure: 40, sag: 25 },
+  roof: { mode: 'off', plan: 'bow', width: 5.5, sweep: 33, perimeter: 86, crown: 5, tension: 66, pressure: 65, sag: 20 },
 };
 
 // Schematic paths traced from the highlighted plan insets (pp. 5–7, 12–14).

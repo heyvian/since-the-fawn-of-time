@@ -65,7 +65,7 @@ export function networkWalks(routes, ctx) {
   const walks = [];
   for (const route of routes) {
     if (route.points.length < 5) continue;
-    const { points, width, branch, use, through } = route;
+    const { points, width, use, through } = route;
     const walkSurface = (q) => route.walkSurface?.(q, .65) ?? ctx.districtSurface(q);
     const resolve = (points) => matchedWalk(points, walkSurface);
     const incoming = districtApproach(points, ctx.districtSurface);
@@ -76,10 +76,19 @@ export function networkWalks(routes, ctx) {
       points: resolve(everyone), width: Math.min(width, 2.7), count: through ? 4 : 3,
       speed: through ? 1.25 : 1.15, hold: through ? undefined : entryHold, sample: walkSurface,
     });
-    if (branch) {
+    for (const branch of [route.branch, route.secondLobby].filter(Boolean)) {
       const knot = points.findIndex((q) => q.distanceTo(branch.points[0]) < .06);
-      if (knot >= 0) walks.push({ points: resolve([...incoming, ...points.slice(0, knot + 1), ...branch.points.slice(1)]),
-        width: Math.min(branch.width, 1.6), count: 2, speed: 1.02, hold: entryHold, sample: walkSurface });
+      if (knot >= 0) {
+        const surface = (q) => branch.walkSurface?.(q, .65) ?? walkSurface(q);
+        walks.push({ points: matchedWalk([...incoming, ...points.slice(0, knot + 1), ...branch.points.slice(1)], surface),
+          width: Math.min(branch.width, 1.6), count: 2, speed: 1.02, hold: entryHold, sample: surface });
+      }
+      else if (branch.networkPort) {
+        const approach = districtApproach(branch.points, ctx.districtSurface);
+        const surface = (q) => branch.walkSurface?.(q, .65) ?? ctx.districtSurface(q);
+        walks.push({ points: matchedWalk([...approach, ...branch.points], surface), width: Math.min(branch.width, 1.6),
+          count: 2, speed: 1.02, hold: entryHold, sample: surface });
+      }
     }
     for (const stop of (route.stays ?? []).slice(0, 2)) {
       const start = Math.max(0, stop.index - 13);

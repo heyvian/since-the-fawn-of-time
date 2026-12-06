@@ -1,4 +1,4 @@
-import { Color, MeshStandardMaterial } from './vendor/three.js';
+import { Color, MeshPhysicalMaterial, MeshStandardMaterial, ShaderChunk } from './vendor/three.js';
 
 export const zones = {
   envelope: 'Envelope',
@@ -18,16 +18,25 @@ const finishes = {
   bronze: ['Oxidized bronze', '#55776e', .48, .51, 'stone'],
   weathering: ['Weathering steel', '#8f4a31', .76, .38, 'stone'],
   aluminum: ['Brushed aluminum', '#a8b7bc', .43, .58, 'ribs'],
-  clear: ['Blue-grey glazing', '#557f94', .19, .2, 'plain'],
-  frit: ['Fritted glazing', '#a5b8ad', .37, .15, 'weave'],
   canvas: ['Woven membrane', '#e8d7be', .82, .01, 'weave'],
   asphalt: ['Dark aggregate', '#575453', .96, .01, 'stone'],
   pavers: ['Sandstone pavers', '#c49d73', .83, .01, 'pavers'],
   precast: ['Light precast', '#e5ded0', .65, .02, 'stone'],
 };
-export const finishCatalog = Object.fromEntries(Object.entries(finishes).map(([key, value]) => [key, {
+const solidFinishes = Object.fromEntries(Object.entries(finishes).map(([key, value]) => [key, {
   label: value[0], color: value[1], roughness: value[2], metalness: value[3], pattern: value[4],
 }]));
+const glazingFinishes = {
+  lowIron: { label: 'Low-iron clear glass', color: '#edf6f7', roughness: .09, transmission: .95 },
+  clear: { label: 'Blue-grey tinted glass', color: '#91adbf', roughness: .14, transmission: .78 },
+  smokeGlass: { label: 'Neutral grey tinted glass', color: '#899092', roughness: .16, transmission: .62 },
+  bronzeGlass: { label: 'Bronze tinted glass', color: '#b5a08a', roughness: .16, transmission: .68 },
+  frost: { label: 'Acid-etched translucent glass', color: '#dce5e3', roughness: .47, transmission: .76 },
+  frit: { label: 'Ceramic dot-frit glass', color: '#bed0d1', roughness: .22, transmission: .84, dots: true },
+};
+export const finishCatalog = { ...solidFinishes, ...glazingFinishes };
+export const finishesFor = (zone) => zone === 'glazing' ? glazingFinishes : solidFinishes;
+export const massingGlazing = { opaque: 'Opaque study glazing', clear: 'Clear glass' };
 
 export const palettes = {
   threshold: {
@@ -59,6 +68,51 @@ export function currentMaterialStudy(iteration) {
   return iteration.materialStudies?.find(({ id }) => id === iteration.activeMaterial) ?? iteration.materialStudies?.[0];
 }
 
+export function resolveMaterialStudy(study, preset) {
+  const defaults = defaultMaterialStudy(preset);
+  const palette = palettes[study.palette] ?? palettes[defaults.palette];
+  const resolved = Object.fromEntries(Object.keys(zones).map((zone) => {
+    const finish = study.zones?.[zone];
+    const fallback = zone === 'glazing' && finish === 'bronze' ? 'bronzeGlass' : palette.zones[zone];
+    return [zone, Object.hasOwn(finishesFor(zone), finish) ? finish : fallback];
+  }));
+  return { ...defaults, ...study, zones: resolved };
+}
+
+function glassMaterial(finish) {
+  const material = new MeshPhysicalMaterial({ color: finish.color, roughness: finish.roughness, side: 2,
+    transmission: finish.transmission, ior: 1.48, thickness: .026, attenuationDistance: .18, attenuationColor: finish.color });
+  if (finish.dots) {
+    material.onBeforeCompile = (shader) => {
+      const texture = ShaderChunk.transmission_fragment.replace('material.transmission = transmission;', `
+        vec3 surfaceNormal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+        vec2 tangent = normalize(vec2(surfaceNormal.z, -surfaceNormal.x) + vec2(0.0001, 0.0));
+        vec2 pattern = vec2(dot(vWorldPosition.xz, tangent), vWorldPosition.y) * 12.0;
+        float radius = length(fract(pattern) - 0.5);
+        float aa = clamp(length(fwidth(pattern)) * 0.5, 0.005, 0.22);
+        float dotMask = (1.0 - smoothstep(0.23 - aa, 0.23 + aa, radius));
+        dotMask = mix(dotMask, 0.166, smoothstep(0.22, 0.75, length(fwidth(pattern))));
+        material.transmission = transmission * (1.0 - 0.96 * dotMask);
+      `);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <transmission_fragment>', texture);
+    };
+    material.customProgramCacheKey = () => 'studio-ceramic-dot-frit';
+  }
+  return material;
+}
+
+let clearMassingGlass;
+export function applyMassingGlass(model) {
+  clearMassingGlass ??= glassMaterial(glazingFinishes.lowIron);
+  model.traverse((mesh) => {
+    if (!mesh.isMesh || mesh.userData.previewContext) return;
+    const finishes = mesh.userData.finishes;
+    if (finishes?.includes('glass')) mesh.material = mesh.material.map((mat, i) =>
+      finishes[i] === 'glass' ? clearMassingGlass : mat);
+    else if (mesh.userData.finish === 'glass') mesh.material = clearMassingGlass;
+  });
+}
+
 function meshZone(mesh, finish) {
   if (finish === 'glass') return 'glazing';
   if (finish === 'patina') return 'patina';
@@ -69,7 +123,7 @@ function meshZone(mesh, finish) {
   for (let item = mesh; item; item = item.parent) ancestry.push(item.name);
   const names = ancestry.join('/');
   if (/Canopy|Crown|Roof|membrane/i.test(names) && !/Rib|Windward screen|Anchor frames/i.test(names)) return 'canopy';
-  if (/truss|mullion|fins|Ribs|pier|Support|Assembly|Anchor frames|Windward screen/i.test(names)) return 'structure';
+  if (/truss|mullion|fins|Ribs|pier|Support|Assembly|Anchor frames|Windward screen|glazing (panel|doorway) frame/i.test(names)) return 'structure';
   if (/Site network|Skybridge|Roof-to-roof|Promenade|Interior link|Arrival platform|Public walk|Ramp/i.test(names)) return 'circulation';
   if (/Ground connection|Courtyard|Terrace arrive/i.test(names)) return 'ground';
   return 'envelope';
@@ -78,9 +132,10 @@ function meshZone(mesh, finish) {
 const patternNumber = { plain: 0, stone: 1, boards: 2, ribs: 3, weave: 4, pavers: 5 };
 
 function surface(finish, zone, study) {
-  const exposed = { envelope: .65, structure: .74, glazing: .23, canopy: .52, ground: .87, circulation: .86, patina: 1.35 };
+  if (zone === 'glazing') return glassMaterial(finish);
+  const exposed = { envelope: .65, structure: .74, canopy: .52, ground: .87, circulation: .86, patina: 1.35 };
   const wear = Math.min(1, study.weathering / 100 * exposed[zone]);
-  const color = new Color(finish.color).lerp(new Color(zone === 'glazing' ? '#b1b4a9' : '#756451'), wear * .23);
+  const color = new Color(finish.color).lerp(new Color('#756451'), wear * .23);
   const material = new MeshStandardMaterial({
     color, side: 2, metalness: finish.metalness, roughness: Math.min(1, finish.roughness + wear * .13),
   });
@@ -129,7 +184,7 @@ export function applyMaterialStudy(model, study) {
     if (!mesh.isMesh || mesh.userData.previewContext || mesh.userData.networkColour || mesh.userData.keepMaterial) return;
     function apply(key, original) {
       const zone = meshZone(mesh, key);
-      const finish = zone && finishCatalog[study.zones[zone]];
+      const finish = zone && finishesFor(zone)[study.zones[zone]];
       if (!finish) return original;
       if (!materials.has(zone)) materials.set(zone, surface(finish, zone, study));
       return materials.get(zone);

@@ -1,6 +1,6 @@
-import { approachSettings, bridgeLayouts, courtyardPrograms, entranceForms, entranceOptions, linkForms, linkLabels,
+import { approachSettings, bridgeLayouts, bridgePlans, courtyardPrograms, entranceForms, entranceOptions, linkForms, linkLabels,
   networkColour, routeForms, routeLandings, routePatterns, routeUseFor, routeUses, shapeSettings,
-  showShapeSetting, sites, skySettings, tiers, towerPrograms } from './connections.js';
+  showShapeSetting, sites, skySettings, terraceDoorTypes, tiers, towerPrograms } from './connections.js';
 import { surveyedSites } from './site-survey.js';
 
 function selectField(id, name, choices, value, onChange) {
@@ -61,9 +61,15 @@ export function renderConnectionControls(iteration, slider, changed) {
         });
         fields.replaceChildren(form);
         caption.textContent = settings.mode === 'off' ? ''
-          : 'A continuous deck, glazed walls and roof join both landings. The structural form shapes the roof and edge framing.';
+          : 'The deck and roof align with the tower floor plates. The structural form shapes the soffit and edge framing.';
         caption.hidden = !caption.textContent;
         if (settings.mode === 'off') return;
+        fields.append(selectField(`${key}-plan`, 'Span in plan', bridgePlans, settings.plan ?? 'bow', (value) => {
+          settings.plan = value;
+          populate();
+          fields.querySelector(`#${key}-plan`).focus();
+          changed(true);
+        }));
         if (key === 'sky') fields.append(selectField('sky-layout', 'Bridge layout', bridgeLayouts, settings.layout, (value) => {
           settings.layout = value;
           changed(true);
@@ -71,6 +77,7 @@ export function renderConnectionControls(iteration, slider, changed) {
         const controls = key === 'sky' ? [...skySettings, ...shapeSettings] : shapeSettings;
         for (const spec of controls) {
           const [property] = spec;
+          if (property === 'sweep' && settings.plan === 'straight') continue;
           if (property === 'spacing' && settings.count < 2) continue;
           if (!showShapeSetting(settings.mode, property)) continue;
           fields.append(slider(key, spec, settings, (field) => {
@@ -99,6 +106,10 @@ export function renderConnectionControls(iteration, slider, changed) {
       slider('courtyard', ['atriumSpread', 'Widen the opening on upper terraces', 0, 100, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['podiumCut', 'Open the podium wrap', 0, 65, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['cutBearing', 'Opening direction', -180, 180, '°'], iteration.params, () => changed(false)),
+      selectField('terrace-door', 'Tower entrances from terraces', terraceDoorTypes, iteration.params.terraceDoor, (value) => {
+        iteration.params.terraceDoor = value;
+        changed(true);
+      }),
     );
     panels.push(courtyard.panel);
     replacePanels(towerHost, panels);

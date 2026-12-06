@@ -141,30 +141,36 @@ test('all tower gallery forms have a closed skin and a glazed weather door at th
   }
 });
 
-test('crossed gallery vaults meet the curved façade cut at each end', () => {
+test('straight and bowed galleries meet adjacent tower floor plates at both ends', () => {
   const source = iteration('tower');
   Object.assign(source.params, { width: 119, depth: 86, towerPlacement: 73, towerSpacing: 95, towerLean: 10,
     towerSpiral: -28, printAmount: 42, printScope: 'cladding', claddingField: 'warped', glazingField: 'branching' });
   Object.assign(source.connections.sky, { layout: 'cross', count: 3, width: 4.8, spacing: 24, perimeter: 90 });
-  const model = buildModel(source);
-  const links = model.getObjectByName('Curved inter-tower connections');
-  const spans = model.userData.towerFit.spans.filter(({ type }) => type === 'sky');
-  assert.equal(spans.length, 3);
-  const vertices = ({ geometry: { attributes: { position } } }) => Array.from({ length: position.count },
-    (_, i) => [position.getX(i), position.getY(i), position.getZ(i)]);
-  const key = (point) => point.map((n) => Math.round(n * 10000)).join(',');
-  const shells = ['West blade tower', 'East blade tower'].map((name) => new Set(
-    vertices(model.getObjectByName(name).getObjectByName('Flowing façade panels')).map(key)));
-  for (const [i, { elevation }] of spans.entries()) {
-    const roof = vertices(links.children[i].getObjectByName('Closed gallery enclosure'))
-      .filter(([, y]) => y - elevation > 2 && y - elevation < 3.01);
-    for (const shell of shells) {
-      const shared = roof.filter((point) => shell.has(key(point))).map(([, y]) => y);
-      assert.ok(shared.length >= 9, 'the vaulted roof and tower should share the opening edge');
-      assert.ok(Math.max(...shared) - Math.min(...shared) > .2, 'the shared edge should follow the arch');
+  source.routes.low.pattern = 'through';
+  for (const plan of ['straight', 'bow']) {
+    source.connections.sky.plan = plan;
+    const model = buildModel(source);
+    const links = model.getObjectByName('Curved inter-tower connections');
+    const { spans, pitch, podiumLevels, terraceEntrances, lobbyTowers } = model.userData.towerFit;
+    assert.equal(spans.length, 3);
+    assert.equal(terraceEntrances.length, podiumLevels * 2);
+    assert.deepEqual([...lobbyTowers].sort(), ['east', 'west']);
+    for (const door of terraceEntrances) {
+      const tower = model.getObjectByName(door.tower === 'west' ? 'West blade tower' : 'East blade tower');
+      const entrance = tower.getObjectByName(`Tower entrance from terrace level ${door.level}`);
+      assert.ok(entrance.getObjectByName(door.throughCladding ? 'Façade-shaped shell doorway frame' : 'Façade-shaped glazing doorway frame'));
     }
+    for (const [i, { elevation, curvature }] of spans.entries()) {
+      if (plan === 'straight') near(curvature, 0);
+      else assert.ok(curvature > 1);
+      const { position } = links.children[i].getObjectByName('Closed gallery enclosure').geometry.attributes;
+      const heights = Array.from({ length: position.count }, (_, index) => position.getY(index));
+      near(Math.max(...heights), elevation + pitch);
+      near(Math.min(...heights), elevation - .28);
+      assert.ok(heights.some((y) => Math.abs(y - elevation) < 1e-5));
+    }
+    disposeModel(model);
   }
-  disposeModel(model);
 });
 
 test('the casino ground branch reaches the separate stair and lift and scenario changes the exhibition', () => {
@@ -383,12 +389,17 @@ test('physical façade sizing merges tiny panes and the print study supports up 
       near(profile.at(.5, floorLine / beadsPerFloor).z, 0);
     }
     assert.ok(profile.at(.5, .5 / beadsPerFloor).z < 0);
-    const faces = [];
-    beadPanel(profile, false, false, 0, (polygon) => faces.push(polygon));
-    assert.ok(faces.some((polygon) => polygon.some((q) => q.z < 0)));
-    return faces.length;
+    const parts = [0, 1, 2, 3, 4].map(() => []);
+    beadPanel(profile, false, false, 0, (polygon, type) => parts[type].push(polygon));
+    assert.ok(parts[3].some((polygon) => polygon.some((q) => q.z < 0)));
+    assert.ok(parts[1].flat().every((q) => q.z === .025));
+    return parts;
   };
-  assert.ok(elements(10) > elements(1) * 4);
+  const single = elements(1), dense = elements(10);
+  assert.deepEqual(single[1], dense[1]);
+  assert.ok(single[4].length >= 5);
+  assert.ok(dense[4].length > single[4].length * 4);
+  assert.ok(dense[3].length > single[3].length * 4);
 });
 
 test('grid cladding and glazing size independently across both towers and the galleries', () => {
@@ -478,5 +489,22 @@ test('finish changes preserve mesh positions and restore the clay model', () => 
   assert.equal(target.geometry, geometry);
   clearMaterialStudy(model);
   assert.equal(target.material, original);
+  disposeModel(model);
+});
+
+test('clear massing glass and glazing finishes change optics independently of geometry', () => {
+  const source = iteration('tower');
+  const model = buildModel({ ...source, form: { glazing: 'clear' } });
+  const glass = model.getObjectByName('Flush façade glazing');
+  const original = glass.material;
+  assert.ok(original.transmission > .9);
+  const geometry = glass.geometry;
+  const study = defaultMaterialStudy('tower');
+  study.zones.glazing = 'frost';
+  applyMaterialStudy(model, study);
+  assert.ok(glass.material.roughness > original.roughness);
+  assert.equal(glass.geometry, geometry);
+  clearMaterialStudy(model);
+  assert.equal(glass.material, original);
   disposeModel(model);
 });

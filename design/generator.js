@@ -1,6 +1,7 @@
 import { Box3, Group, Raycaster, Vector3 } from '../vendor/three.js';
 import { beadsFor, courtyardUse, panelSizesFor } from '../connections.js';
 import { buildDefaults } from '../build-study.js';
+import { applyMassingGlass } from '../materials.js';
 import { researchDefaults } from '../research.js';
 import { shellFor } from '../shell-study.js';
 import { presets, formDetails, importedDefaults } from './catalog.js';
@@ -139,10 +140,13 @@ export function generate(iteration, imported, detailing) {
     adaptableBays: form.userData.adaptableBays,
     roofs: plan.pair.map(({ roof }) => roof),
     placement: plan.placement,
+    terraceEntrances: plan.terraceDoors.map(({ terrace, owner, solidBay }) => ({ level: terrace, tower: owner, throughCladding: solidBay })),
+    lobbyTowers: [...new Set(routes.filter(({ tier }) => tier === 'low')
+      .flatMap(({ entry, secondLobby }) => [entry?.owner, secondLobby?.entry?.owner]).filter((owner) => ['west', 'east'].includes(owner)))],
     available: plan.pair[0].rings.length - plan.terraceIndex - 2, requested: plan.requested, roofRequested: plan.roofRequested,
-    spans: plan.bridges.map(({ type, floor, gallery }) => ({
+    spans: plan.bridges.map(({ type, floor, gallery, settings }) => ({
       type, floor, elevation: gallery.start.point.y, width: gallery.width, openSpan: gallery.span, curvature: gallery.depth,
-      lane: gallery.lane,
+      lane: gallery.lane, plan: settings.plan ?? 'bow',
     })),
   } : undefined;
   root.userData.arenaFit = form.userData.arenaFit;
@@ -176,12 +180,13 @@ export function generate(iteration, imported, detailing) {
   };
   root.userData.buildMeasurements = routes.map((route) => ({
     tier: route.tier, length: route.length ?? 0,
-    steepest: Math.max(route.steepest ?? 0, route.branch ? routeMetrics(route.branch).steepest : 0),
+    steepest: Math.max(route.steepest ?? 0, ...[route.branch, route.secondLobby].filter(Boolean).map((link) => routeMetrics(link).steepest)),
     sourceElevation: route.start.y, exitElevation: route.outlet?.y, clearance: route.clearance ?? null,
     crossing: route.tunnel ? 'tunnel' : route.choice === 'elevated' ? 'elevated' : 'original',
     headroom: route.tunnel ? detail.headroom / 10 : null, failure: route.failure,
     requestedCrossing: route.choice, clearanceTarget: detail?.headroom / 10 || null,
     bearings: route.bearingStudy,
   }));
+  if (request.form?.glazing === 'clear') applyMassingGlass(root);
   return root;
 }

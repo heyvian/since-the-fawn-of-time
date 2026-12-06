@@ -21,8 +21,10 @@ function example() {
   const imported = building('Imported object', 'imported', 'garden', 'shape');
   tower.sketches.push({ id: 'plan', name: 'Site plan.png', extension: 'png' });
   Object.assign(tower.iterations[1].form, { rotation: -35, boundary: 'overhang' });
+  tower.iterations[1].form.glazing = 'clear';
   tower.iterations[1].climate.wind = 80;
   tower.iterations[1].connections.sky.mode = 'fabric';
+  tower.iterations[1].connections.sky.plan = 'straight';
   tower.iterations[1].build.crossings.low = 'tunnel';
   Object.assign(tower.iterations[1].params, { claddingPanelSize: 120, glazingPanelSize: 360 });
   const state = { conceptId: tower.id, concepts: [tower, imported], models: [{ id: 'shape', name: 'Object.obj', extension: 'obj' }],
@@ -62,11 +64,13 @@ test('earlier workspaces use the shared panel width for both materials', async (
   delete prior.claddingPanelSize;
   delete prior.glazingPanelSize;
   prior.fieldScale = 75;
+  state.concepts[0].iterations[0].materialStudies[0].zones.glazing = 'bronze';
   const file = await makeWorkspaceFile(state, (id) => files.get(id));
   let nextId = 0;
   const { workspace } = copyWorkspace(await readWorkspaceFile(file), () => `new${++nextId}`);
   const { claddingPanelSize, glazingPanelSize } = workspace.concepts[0].iterations[0].params;
   assert.deepEqual([claddingPanelSize, glazingPanelSize], [154, 154]);
+  assert.equal(workspace.concepts[0].iterations[0].materialStudies[0].zones.glazing, 'bronzeGlass');
 });
 
 test('unrelated files, incomplete attachments and invalid settings are rejected', async () => {

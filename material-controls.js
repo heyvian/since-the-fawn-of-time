@@ -1,4 +1,4 @@
-import { currentMaterialStudy, defaultMaterialStudy, finishCatalog, palettes, zones } from './materials.js';
+import { currentMaterialStudy, defaultMaterialStudy, finishCatalog, finishesFor, palettes, zones } from './materials.js';
 
 function choice(labelText, name, choices, value, changed) {
   const wrapper = document.createElement('label');
@@ -77,7 +77,7 @@ export function renderMaterialControls(host, iteration, slider, update, newId) {
   note.textContent = palettes[study.palette].note;
   host.append(note);
   for (const [key, label] of Object.entries(zones)) {
-    const row = choice(label, `finish-${key}`, Object.entries(finishCatalog).map(([id, finish]) => [id, finish.label]), study.zones[key], (value) => {
+    const row = choice(label, `finish-${key}`, Object.entries(finishesFor(key)).map(([id, finish]) => [id, finish.label]), study.zones[key], (value) => {
       study.zones[key] = value;
       swatch.style.background = finishCatalog[value].color;
       update(false);

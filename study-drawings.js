@@ -51,7 +51,7 @@ function annotationList(iteration, baseline, mode, model) {
       ? `${beadOptions[beadsFor(p) === .5 ? '.5' : String(beadsFor(p))]} on ${printScopes[p.printScope ?? 'both'].toLowerCase()}. Print seam bearing ${p.seamRotation}° with ${p.seamStagger}% stagger.` : 'The cellular layouts are geometry studies for the skin and its joints.'}`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
-      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. Solid shell returns seat the vault at the façade openings. The deck meets both landings at floor level.${span.type === 'roof' ? ' An arched glazed door closes the terrace end.' : ''}`]);
+      `${span.openSpan.toFixed(1)} m between bearings and a ${span.width.toFixed(1)} m deck. ${span.plan === 'straight' ? 'Straight in plan.' : `Single bow with ${span.curvature.toFixed(1)} m offset at mid-span.`} The deck and roof align with the tower floor datums.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
     if (data.towerFit.roofRequested && !spans.some(({ type }) => type === 'roof')) notes.push(['Roof transfer', 'No shared-level gallery with clear bearings fit at the shorter roof.']);
     const used = data.sitePlan.courtyard?.use;
     if (used) notes.push(['Seasonal courtyard', `${courtyardPrograms[used]} in ${months[iteration.climate.month]}. The occupied courtyard and public route have separate footprints.`]);
@@ -173,11 +173,12 @@ function drawingLabels(card, type, cut) {
     const { pitch, podiumLevels, adaptableBays, spans, podiumOpenings } = data.towerFit;
     const access = route('high');
     pathPin('high', 'Public address', `The high route arrives at ${metres(access.height)} on the site datum at a ${grade('high')} maximum running grade. ${access.alternateLevel
-      ? `The approach uses podium level ${access.alternateLevel} to keep the route in grade.` : 'The terrace is the public front door.'}`, .92);
+      ? `The approach uses podium level ${access.alternateLevel} to keep the route in grade.` : `The terraces give access to ${new Set(data.towerFit.terraceEntrances.map(({ tower }) => tower)).size} towers.`}`, .92);
     part('Sheltered market and workshop bays', 'Adaptation over time', `${adaptableBays} fitted bays on level ${podiumLevels}. In this iteration they serve ${
       { market: 'a market', workshop: 'workshops', closed: 'closed rooms' }[iteration.params.scenario]}. The public walk can remain open when the rooms close.`);
     const home = route('low');
-    pathPin('low', 'Separate residential address', `A ${metres(home.width)} public route reaches the residential address at a ${grade('low')} maximum grade.${home.lift
+    const addresses = data.towerFit.lobbyTowers.length === 2 ? 'both tower lobbies' : 'the residential address';
+    pathPin('low', 'Residential addresses', `The ${metres(home.width)} low route serves ${addresses} at a ${grade('low')} maximum grade.${home.lift
       ? ' A lift makes the level change between the surveyed approach and ground.' : ' The residential entry stays distinct from the commercial terrace.'}`, .60);
     const court = data.sitePlan.courtyard;
     const first = podiumOpenings[0], top = podiumOpenings.at(-1);
