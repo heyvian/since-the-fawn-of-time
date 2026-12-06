@@ -6,7 +6,17 @@
     <meta name="theme-color" content="#f7f6f2">
     <meta name="description" content="A parametric design studio for architectural massing studies.">
     <title>Fawn of Time — Concept Studio</title>
-    <link rel="icon" href="data:,">
+    <link rel="icon" href="./static/favicon.png" type="image/png" sizes="64x64">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://heyvian.github.io/since-the-fawn-of-time/">
+    <meta property="og:title" content="Fawn of Time — Concept Studio">
+    <meta property="og:description" content="Shape and compare parametric building concepts for Calgary’s West Village.">
+    <meta property="og:image" content="https://heyvian.github.io/since-the-fawn-of-time/static/share.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Fawn of Time Concept Studio with clay models of twin towers, an arena, and a cultural centre">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://heyvian.github.io/since-the-fawn-of-time/static/share.jpg">
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
@@ -47,11 +57,17 @@
             <h2>Building setup</h2>
             <span class="active-letter" id="active-letter" aria-label="Active iteration"></span>
           </div>
-          <div class="sidebar-body">
+          <div class="settings-tabs" role="tablist" aria-label="Building settings">
+            <button type="button" id="tab-form" role="tab" aria-controls="settings-form" aria-selected="true">Form</button>
+            <button type="button" id="tab-links" role="tab" aria-controls="settings-links" aria-selected="false" tabindex="-1" hidden>Links</button>
+            <button type="button" id="tab-site" role="tab" aria-controls="settings-site" aria-selected="false" tabindex="-1">Site</button>
+            <button type="button" id="tab-research" role="tab" aria-controls="settings-research" aria-selected="false" tabindex="-1">Research</button>
+            <button type="button" id="tab-climate" role="tab" aria-controls="settings-climate" aria-selected="false" tabindex="-1">Climate</button>
+          </div>
+          <div class="sidebar-body" id="settings-form" role="tabpanel" aria-labelledby="tab-form">
             <section class="preset-section" aria-labelledby="preset-heading">
-              <h3 id="preset-heading">BUILDING PRESET</h3>
-              <div id="presets" class="presets"></div>
-              <div id="model-presets"></div>
+              <h3 id="preset-heading">STARTING FORM</h3>
+              <div id="starting-form" class="starting-form"><span id="starting-form-icon"></span><div><strong id="starting-form-name"></strong><small id="starting-form-caption"></small></div></div>
               <p class="preset-note" id="preset-note" hidden></p>
             </section>
             <section class="parameter-section" aria-labelledby="parameter-heading">
@@ -60,14 +76,42 @@
                 <button class="text-button" type="button" id="reset-parameters"><span data-icon="reset"></span> Reset</button>
               </div>
               <div id="parameters"></div>
-              <div class="parameter ground-select">
-                <label for="grounding">Ground connection</label>
-                <select id="grounding"></select>
-              </div>
             </section>
             <section class="references-section" id="references-section" aria-labelledby="references-heading" hidden>
               <h3 id="references-heading">SKETCH REFERENCES</h3>
               <div id="references"></div>
+            </section>
+          </div>
+          <div class="sidebar-body" id="settings-links" role="tabpanel" aria-labelledby="tab-links" hidden>
+            <section class="tab-section" id="tower-connections">
+              <h3>TOWER CONNECTIONS</h3>
+              <div id="tower-controls"></div>
+            </section>
+          </div>
+          <div class="sidebar-body" id="settings-site" role="tabpanel" aria-labelledby="tab-site" hidden>
+            <section class="tab-section">
+              <h3>SITE NETWORK</h3>
+              <p class="inspector-help" id="site-name"></p>
+              <canvas id="site-plan" width="480" height="294" aria-label="Schematic plan of the building and network approaches" role="img"></canvas>
+              <div class="parameter ground-select">
+                <label for="grounding">Ground connection</label>
+                <select id="grounding"></select>
+              </div>
+              <div id="site-parameters"></div>
+              <div id="route-controls"></div>
+            </section>
+          </div>
+          <div class="sidebar-body" id="settings-research" role="tabpanel" aria-labelledby="tab-research" hidden>
+            <section class="tab-section">
+              <h3>SEMIOLOGY OPERATIONS</h3>
+              <p class="inspector-help">From the Studio III door studies. Compare the effects using Annotated drawings.</p>
+              <div id="research-controls"></div>
+            </section>
+          </div>
+          <div class="sidebar-body" id="settings-climate" role="tabpanel" aria-labelledby="tab-climate" hidden>
+            <section class="tab-section">
+              <h3>CALGARY · WEST VILLAGE</h3>
+              <div id="climate-controls"></div>
             </section>
           </div>
         </aside>
@@ -102,6 +146,8 @@
         </div>
         <label class="form-field">Building name <input id="concept-name" type="text" required maxlength="70"></label>
         <label class="form-field" id="concept-preset-field">Starting form <select id="concept-preset"></select></label>
+        <label class="form-field" id="concept-other-field" hidden>Other starting form <select id="concept-other"></select></label>
+        <p class="inspector-help" id="concept-site" hidden></p>
         <div class="dialog-actions"><button class="button button-primary" type="submit" id="concept-submit">Create building</button></div>
       </form>
     </dialog>
@@ -110,7 +156,7 @@
         <h2 id="import-title">Import reference</h2>
         <button class="icon-button" type="button" data-close="import-dialog" aria-label="Close"><span data-icon="x"></span></button>
       </div>
-      <p>Add a sketch to your workspace or use a 3D model as the form for the active iteration.</p>
+      <p>Attach a sketch to this building or import a model for New building → Other.</p>
       <label class="dropzone" id="dropzone">
         <span class="drop-icon" data-icon="upload"></span>
         <strong>Choose a file or drop it here</strong>

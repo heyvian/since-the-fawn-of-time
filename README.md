@@ -4,14 +4,17 @@ A browser-based parametric studio for early architectural massing. Build a conce
 
 ## Use the studio
 
-- **New building** creates a named study. **Add iteration** generates a variation of the selected iteration. Use the card’s menu to make an exact copy or remove a version.
-- **Import reference** accepts PNG, JPEG, WebP, and GIF as visual sketch references. It also accepts self-contained GLB, OBJ, and STL meshes as reusable local starting forms. Mesh files are limited to 25 MB and 250,000 triangles. GLB and OBJ imports are Y-up. STL is interpreted as Z-up. Imported mesh units are treated as metres, and scale controls can compensate for other source units.
-- The export button on each card downloads a metre-scale polygon mesh. **Maya · OBJ** uses Y-up geometry with named object and component groups. Set the Maya scene to metres for 1:1 scale. **Rhino · 3DM** uses Z-up geometry with nested layers for the site, envelope, and individual parts.
-- Studies and uploaded assets are stored in the current browser. A sketch is a visual reference. It stays separate from the parameter-generated mesh.
+- **New building** sets the form and site for an entire study. The three Studio III presets use their own schematic path conditions traced from the semiology plan sheets (pp. 5–7 and 12–14). **Other** starts a custom or imported form on a schematic junction or garden-edge site. **Add iteration** varies the current form and copies its independent site, link, and climate settings. The iteration menu can also make an exact copy.
+- **Form** controls the massing. **Links** controls skybridges, roof connections, and seasonal courtyard use for the high-rise. Bridges can use rigid trusses, extruded developable shells, tensioned fabric, or inflated membranes. Flexible shells use a pinned-boundary relaxation model for form exploration.
+- **Site** controls the building base and each tier of the network separately. Compare direct, edge-following, through, and spiral paths. High-rise paths can lead to the commercial podium, shared amenities, or residential lobby.
+- **Research** translates Adaptation / Flow, Encounter / Extend, Threshold / Carve, and Patina into editable form, approach, and finish settings. The drawings explain each operation and show any difference from the baseline.
+- **Climate** uses sun position for West Village (51.046° N, 114.100° W) and monthly summaries of 2025 hourly observations at Calgary Intl A. The settings shape solar canopies, windward baffles, and cold-weather enclosures. Time is shown in local standard time (MST). The site and environmental models are schematic design studies.
+- **Annotated drawings** shows a site diagram and south elevation for each iteration. The annotations update with the active form, approach, bridge, programme, and climate settings.
+- **Import reference** attaches PNG, JPEG, WebP, or GIF sketches and adds self-contained GLB, OBJ, or STL to the list in **New building → Other**. The Studio III arena OBJ is optionally fetched from its source site. Imports are limited to 25 MB and 250,000 triangles. GLB and OBJ are interpreted as Y-up and STL as Z-up. Imported units are treated as metres and can be adjusted with scale controls.
+- The per-iteration export button downloads a metre-scale mesh. **Maya · OBJ** uses Y-up geometry and named object groups. Set the Maya scene to metres for 1:1 scale. **Rhino · 3DM** uses Z-up meshes and nested component layers.
+- The browser stores studies and imports on the current device.
 
-The through-passage ground connection is informed by the public routes and lifted podiums in [Mega Fawna’s Studio III](https://fawnlchan-hue.github.io/studio-III-thoughts/). Its arena OBJ can be loaded directly from the source site with **Import reference → Load Studio III arena**. The browser keeps a local copy once it has loaded.
-
-The three generated presets are based on the Studio III semiology study. The arena applies **Threshold / Carve** through multiple concourse entrances and controllable facade porosity. The cultural centre and casino apply **Encounter / Extend** with distinct volumes, an upper promenade, and a lower interior link over the public route. The mixed-use high-rise applies **Adaptation / Flow** with twin tapering towers, a courtyard podium, and elevated paths at different levels. Preset definitions are in `models.js`.
+Site trace and ground precedents are from [Mega Fawna’s Studio III](https://fawnlchan-hue.github.io/studio-III-thoughts/). The weather source is [Environment and Climate Change Canada, Calgary Intl A](https://climate.weather.gc.ca/climate_data/hourly_data_e.html?StationID=50430&Year=2025&Month=1&Day=1&timeframe=1).
 
 ## Local development
 

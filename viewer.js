@@ -76,7 +76,9 @@ export function createViewer() {
     camera.far = distance + radius * 4;
     camera.updateProjectionMatrix();
 
-    key.position.copy(center).addScaledVector(new T.Vector3(-.65, 1.15, .55), radius * 2);
+    const sun = model.userData.solarLight;
+    key.intensity = sun && sun[1] <= 0 ? 0 : 2.45;
+    key.position.copy(center).addScaledVector(new T.Vector3(...(sun ?? [-.65, 1.15, .55])), radius * 2);
     key.target.position.copy(center);
     Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, near: .01, far: radius * 6 });
     key.shadow.camera.updateProjectionMatrix();

@@ -1,4 +1,9 @@
-import { buildModel, disposeModel, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
+import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
+import { routeDefaults, sites, towerLinkDefaults } from './connections.js';
+import { climateAt, climateControls, climateDefaults, climateSource, months } from './climate.js';
+import { researchDefaults, researchPrinciples } from './research.js';
+import { renderStudyDrawings } from './study-drawings.js';
+import { drawSitePlan, renderConnectionControls } from './connection-controls.js';
 import { createViewer, initialView } from './viewer.js';
 import { download, to3dm, toObj } from './export.js';
 import { getFile, removeFile, saveFile } from './assets.js';
@@ -12,22 +17,33 @@ const maxIterations = 12;
 const studioArenaUrl = 'https://fawnlchan-hue.github.io/studio-III-thoughts/data/arena.obj';
 
 function presetDetails(iteration) {
-  if (iteration.preset !== 'imported') return presets[iteration.preset];
+  if (iteration.preset !== 'imported') return formDetails(iteration.preset);
   const record = state.models.find(({ id }) => id === iteration.modelId);
   return { name: record?.name ?? 'Imported model', caption: 'Imported mesh', icon: 'cube', defaults: importedDefaults };
 }
 
-function makeIteration(preset, name, modelId) {
+function buildingSettings(preset, site) {
+  const definition = formDetails(preset);
   return {
-    id: id(), preset, name, modelId, grounding: presets[preset]?.ground ?? 'landform',
-    params: { approach: 20, passageWidth: 21, ...(preset === 'imported' ? importedDefaults : presets[preset].defaults) },
-    view: initialView(),
+    site,
+    grounding: definition?.ground ?? 'landform',
+    params: { approach: 20, passageWidth: 21, ...(definition?.defaults ?? importedDefaults) },
+    routes: routeDefaults(site),
+    connections: preset === 'tower' ? structuredClone(towerLinkDefaults) : undefined,
+    courtyard: preset === 'tower' ? { use: 'terrace', area: 68 } : undefined,
+    climate: { ...climateDefaults },
+    research: { ...researchDefaults },
   };
 }
 
+function makeIteration(preset, name, modelId, site) {
+  return { id: id(), preset, name, modelId, ...buildingSettings(preset, site), view: initialView() };
+}
+
 function makeConcept(preset, name, modelId) {
-  const first = makeIteration(preset, preset === 'arena' ? 'Arena baseline' : 'Baseline', modelId);
-  return { id: id(), name, active: first.id, iterations: [first], sketches: [] };
+  const site = presets[preset] ? preset : Math.random() < .5 ? 'junction' : 'garden';
+  const first = makeIteration(preset, preset === 'arena' ? 'Arena baseline' : 'Baseline', modelId, site);
+  return { id: id(), name, preset, modelId, site, active: first.id, iterations: [first], sketches: [] };
 }
 
 function initialState() {
@@ -35,7 +51,7 @@ function initialState() {
   const baseline = concept.iterations[0];
   baseline.name = 'Folded canopy';
   Object.assign(baseline.params, { gesture: 36, fluidity: 28 });
-  const option = makeIteration('arena', 'Open canopy');
+  const option = makeIteration('arena', 'Open canopy', undefined, 'arena');
   Object.assign(option.params, { width: 143, depth: 103, height: 40, gesture: 96, fluidity: 96, ground: 48 });
   option.grounding = 'lift';
   concept.iterations.push(option);
@@ -46,12 +62,36 @@ function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(workspaceKey));
     if (saved?.concepts?.length && Array.isArray(saved.models)) {
-      for (const building of saved.concepts) {
+      saved.concepts = saved.concepts.flatMap((building) => {
+        const groups = new Map();
         for (const iteration of building.iterations) {
-          const defaults = iteration.preset === 'imported' ? importedDefaults : presets[iteration.preset].defaults;
-          iteration.params = { approach: 20, passageWidth: 21, ...defaults, ...iteration.params };
+          const key = JSON.stringify([iteration.preset, iteration.modelId]);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(iteration);
         }
-      }
+        return [...groups.values()].map((iterations, index) => {
+          const { preset, modelId } = iterations[0];
+          const site = presets[preset] ? preset : sites[building.site] ? building.site : 'junction';
+          const name = index ? `${building.name} · ${formDetails(preset)?.name ?? 'Imported model'}` : building.name;
+          const migrated = { ...building, id: index ? id() : building.id, name, preset, modelId, site, iterations };
+          if (!iterations.some((iteration) => iteration.id === building.active)) migrated.active = iterations[0].id;
+          else if (saved.conceptId === building.id) saved.conceptId = migrated.id;
+          for (const iteration of iterations) {
+            const defaults = buildingSettings(preset, site);
+            iteration.site = site;
+            iteration.params = { ...defaults.params, ...iteration.params };
+            iteration.climate = { ...defaults.climate, ...iteration.climate };
+            iteration.research = { ...defaults.research, ...iteration.research };
+            if (preset === 'tower') iteration.courtyard = { ...defaults.courtyard, ...iteration.courtyard };
+            for (const field of ['routes', 'connections']) {
+              if (!defaults[field]) continue;
+              iteration[field] = Object.fromEntries(Object.entries(defaults[field])
+                .map(([key, settings]) => [key, { ...settings, ...iteration[field]?.[key] }]));
+            }
+          }
+          return migrated;
+        });
+      });
       return saved;
     }
   } catch {
@@ -74,6 +114,7 @@ let frame = 0;
 let saveTimer;
 let toastTimer;
 let previewUrl;
+let settingsTab = 'form';
 
 function save() {
   clearTimeout(saveTimer);
@@ -122,48 +163,15 @@ function renderConcepts() {
   select.value = concept().id;
 }
 
-function renderPresets() {
+function renderStartingForm() {
   const shown = active();
-  function presetButton(type, details, record) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'preset';
-    button.dataset.preset = type;
-    if (record) button.dataset.modelId = record.id;
-    button.setAttribute('aria-pressed', String(type === shown.preset && (!record || record.id === shown.modelId)));
-    button.innerHTML = `
-      ${record ? `<span class="preset-import-icon">${icon('cube')}</span>` : '<canvas aria-hidden="true"></canvas>'}
-      <span class="preset-description"><strong></strong><small></small></span>
-      <span class="radio" aria-hidden="true"></span>`;
-    button.querySelector('strong').textContent = details.name;
-    button.querySelector('small').textContent = details.caption;
-    return button;
-  }
-  if (!$('#presets').children.length) {
-    for (const [key, details] of Object.entries(presets)) {
-      const button = presetButton(key, details);
-      $('#presets').append(button);
-      if (viewer) {
-        const model = buildModel(makeIteration(key, details.name));
-        viewer.draw(button.querySelector('canvas'), model, initialView(), true);
-        disposeModel(model);
-      }
-    }
-  }
-  for (const button of $('#presets').children) {
-    button.setAttribute('aria-pressed', String(button.dataset.preset === shown.preset));
-  }
+  const details = presetDetails(shown);
+  $('#starting-form-icon').innerHTML = icon(details.icon);
+  $('#starting-form-name').textContent = details.name;
+  $('#starting-form-caption').textContent = details.caption;
   const note = $('#preset-note');
-  note.textContent = presets[shown.preset]?.note ?? '';
+  note.textContent = details.note ?? '';
   note.hidden = !note.textContent;
-  const imports = $('#model-presets');
-  imports.replaceChildren();
-  if (state.models.length) {
-    imports.className = 'presets';
-    for (const record of state.models) imports.append(presetButton('imported', { name: record.name, caption: 'Imported mesh' }, record));
-  } else {
-    imports.className = '';
-  }
 }
 
 function updateSlider(input, output, suffix) {
@@ -172,34 +180,103 @@ function updateSlider(input, output, suffix) {
   output.textContent = `${input.value}${suffix === 'm' ? ' ' : ''}${suffix}`;
 }
 
+function sliderRow(prefix, [key, label, min, max, suffix], values, changed) {
+  const row = document.createElement('div');
+  const fieldId = `${prefix}-${key}`;
+  row.className = 'parameter';
+  row.innerHTML = `<label for="${fieldId}">${label}<output for="${fieldId}"></output></label>
+    <input type="range" id="${fieldId}" min="${min}" max="${max}" aria-label="${label}">
+    ${key === 'fluidity' ? '<div class="slider-ends" aria-hidden="true"><span>Angular folds</span><span>Fluid ribbons</span></div>' : ''}`;
+  const input = row.querySelector('input');
+  const output = row.querySelector('output');
+  input.value = values[key];
+  updateSlider(input, output, suffix);
+  if (key === 'fluidity') input.title = 'Angular folds at the low end and flowing surfaces at the high end.';
+  input.addEventListener('input', () => {
+    values[key] = input.valueAsNumber;
+    updateSlider(input, output, suffix);
+    changed(input);
+  });
+  return row;
+}
+
+function showSettingsTab(tab, focus = false) {
+  const next = active().preset !== 'tower' && tab === 'links' ? 'form' : tab;
+  settingsTab = next;
+  $('#tab-links').hidden = active().preset !== 'tower';
+  for (const button of document.querySelectorAll('.settings-tabs [role="tab"]')) {
+    const current = button.id === `tab-${next}`;
+    button.setAttribute('aria-selected', String(current));
+    button.tabIndex = current ? 0 : -1;
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !current;
+    if (current && focus) button.focus();
+  }
+}
+
+function renderClimate(iteration, changed) {
+  const host = $('#climate-controls');
+  const values = iteration.climate;
+  host.innerHTML = `<div class="parameter ground-select"><label for="climate-month">Study month</label><select id="climate-month"></select></div>
+    <p class="climate-readout" aria-live="polite"></p>
+    <label class="climate-check"><input type="checkbox" id="climate-shadows"> Show local sun and shadows</label>`;
+  const readout = host.querySelector('.climate-readout');
+  const month = host.querySelector('#climate-month');
+  for (const [index, name] of months.entries()) month.add(option(index, name));
+  month.value = values.month;
+  const shadow = host.querySelector('#climate-shadows');
+  shadow.checked = values.shadows;
+  function refresh() {
+    const data = climateAt(values);
+    readout.textContent = `${data.temperature.toFixed(1)} °C mean · Wind ${data.windLabel} at ${data.windSpeed.toFixed(1)} km/h mean · ${data.altitude < 0 ? 'Sun below horizon' : `Sun ${Math.round(data.altitude)}° elevation, ${Math.round(data.bearing)}° bearing`}`;
+  }
+  month.onchange = () => { values.month = Number(month.value); refresh(); changed(true); };
+  shadow.onchange = () => { values.shadows = shadow.checked; changed(true); };
+  for (const spec of climateControls) host.append(sliderRow('climate', spec, values, () => { refresh(); changed(false); }));
+  const source = document.createElement('a');
+  source.href = climateSource;
+  source.target = '_blank';
+  source.rel = 'noopener noreferrer';
+  source.className = 'climate-source';
+  source.textContent = '2025 hourly observations · Calgary Intl A';
+  host.append(source);
+  refresh();
+}
+
+function renderResearch(iteration, changed) {
+  const host = $('#research-controls');
+  host.replaceChildren();
+  for (const [key, { label, effect }] of Object.entries(researchPrinciples)) {
+    if (key === 'flow' && iteration.preset === 'imported') continue;
+    const row = sliderRow('research', [key, label, 0, 100, '%'], iteration.research, () => changed(false));
+    const description = document.createElement('p');
+    description.className = 'inspector-help';
+    description.textContent = effect;
+    row.append(description);
+    host.append(row);
+  }
+}
+
 function renderParameters() {
   const iteration = active();
   $('#active-letter').textContent = letter(iteration);
-  const target = $('#parameters');
-  target.replaceChildren();
-  for (const [key, label, min, max, suffix] of specs(iteration)) {
-    const row = document.createElement('div');
-    row.className = 'parameter';
-    row.innerHTML = `<label for="parameter-${key}">${label}<output for="parameter-${key}"></output></label>
-      <input type="range" id="parameter-${key}" min="${min}" max="${max}" aria-label="${label}">
-      ${key === 'fluidity' ? '<div class="slider-ends" aria-hidden="true"><span>Angular folds</span><span>Fluid ribbons</span></div>' : ''}`;
-    const input = row.querySelector('input');
-    const output = row.querySelector('output');
-    input.value = iteration.params[key];
-    updateSlider(input, output, suffix);
-    const formDescription = key === 'fluidity' ? 'Angular folds at the low end and flowing surfaces at the high end.' : '';
-    if (formDescription) input.title = formDescription;
-    input.addEventListener('input', () => {
-      iteration.params[key] = input.valueAsNumber;
-      updateSlider(input, output, suffix);
-      queue(iteration, true);
-      scheduleSave();
-    });
-    target.append(row);
+  function changed(immediate) {
+    queue(iteration, true);
+    if (immediate) save();
+    else scheduleSave();
   }
+  const all = specs(iteration);
+  const isSite = ([key]) => ['ground', 'approach', 'passageWidth'].includes(key);
+  const sliderFor = (spec) => sliderRow('parameter', spec, iteration.params, () => changed(false));
+  $('#parameters').replaceChildren(...all.filter((spec) => !isSite(spec)).map(sliderFor));
+  $('#site-parameters').replaceChildren(...all.filter(isSite).map(sliderFor));
   const ground = $('#grounding');
   ground.replaceChildren(...Object.entries(grounding[iteration.preset]).map(([value, label]) => option(value, label)));
   ground.value = iteration.grounding;
+  renderConnectionControls(iteration, sliderRow, changed);
+  renderClimate(iteration, changed);
+  renderResearch(iteration, changed);
+  showSettingsTab(settingsTab);
+  drawSitePlan(cards.get(iteration.id)?.model?.userData.sitePlan);
 }
 
 function renderSketches() {
@@ -288,6 +365,7 @@ function refreshModel(card) {
   const missing = iteration.preset === 'imported' && !imported;
   if (missing) loadImportedModel(iteration.modelId);
   if (!missing) card.model = buildModel(iteration, imported);
+  if (iteration === active()) drawSitePlan(card.model?.userData.sitePlan);
   const size = card.model?.userData.size;
   card.element.querySelector('.dimensions').textContent = size ? `${Math.round(size.x)} × ${Math.round(size.z)} × ${Math.round(size.y)} m` : '—';
   for (const button of card.element.querySelectorAll('[data-export]')) button.disabled = !card.model;
@@ -313,6 +391,7 @@ function queue(iteration, geometry = false) {
         entry.dirty = false;
       }
       viewer?.draw(entry.canvas, entry.model, entry.iteration.view);
+      renderStudyDrawings(entry, viewer, concept().iterations[0]);
     }
     drawQueue.clear();
   });
@@ -339,7 +418,7 @@ function selectIteration(iteration) {
   } else {
     renderCards();
   }
-  renderPresets();
+  renderStartingForm();
   renderParameters();
   save();
 }
@@ -412,9 +491,24 @@ function makeCard(iteration) {
     <footer class="iteration-footer">
       <span class="type-pill"><span data-icon></span><span class="type-name"></span></span>
       <span class="dimensions"></span>
-    </footer>`;
+    </footer>
+    <details class="study-drawings">
+      <summary>Annotated drawings</summary>
+      <div class="drawing-views">
+        <figure><figcaption>Site plan</figcaption><canvas class="drawing-plan" width="480" height="294" role="img" aria-label="Diagram of the three site approaches"></canvas></figure>
+        <figure><figcaption>South elevation</figcaption><canvas class="drawing-elevation" role="img" aria-label="Orthographic south elevation"></canvas></figure>
+      </div>
+      <dl class="drawing-notes"></dl>
+    </details>`;
   const canvas = element.querySelector('canvas');
   const card = { element, canvas, iteration };
+  const drawings = element.querySelector('.study-drawings');
+  drawings.open = iteration.drawingsOpen === true;
+  drawings.addEventListener('toggle', () => {
+    iteration.drawingsOpen = drawings.open;
+    if (drawings.open) queue(iteration);
+    scheduleSave();
+  });
   element.querySelector('.iteration-letter').onclick = () => selectIteration(iteration);
   element.querySelector('.fit-button').onclick = () => setView(iteration, initialView());
   const field = element.querySelector('.iteration-name');
@@ -520,22 +614,10 @@ function renderStudy() {
   $('#link-views').setAttribute('aria-pressed', String(state.linked));
   $('#link-views').setAttribute('aria-label', 'Link views');
   syncIterationSelect();
-  renderPresets();
+  renderStartingForm();
   renderParameters();
   renderSketches();
   renderCards();
-}
-
-function usePreset(iteration, key, modelId) {
-  const definition = key === 'imported' ? { defaults: importedDefaults } : presets[key];
-  iteration.preset = key;
-  iteration.modelId = modelId;
-  iteration.params = { approach: 20, passageWidth: 21, ...definition.defaults };
-  iteration.grounding = presets[key]?.ground ?? 'landform';
-  renderPresets();
-  renderParameters();
-  queue(iteration, true);
-  save();
 }
 
 function addIteration(source, generate) {
@@ -544,6 +626,8 @@ function addIteration(source, generate) {
   const iteration = {
     ...source, id: id(), name: generate ? `Variation ${owner.iterations.length + 1}` : `${source.name.slice(0, 53)} copy`,
     params: { ...source.params }, view: { ...source.view },
+    routes: structuredClone(source.routes), connections: structuredClone(source.connections),
+    courtyard: structuredClone(source.courtyard), climate: { ...source.climate }, research: { ...source.research },
   };
   if (generate) {
     for (const [key, , min, max] of specs(iteration)) {
@@ -571,11 +655,22 @@ function configureConceptDialog(rename) {
   $('#concept-title').textContent = rename ? 'Rename building' : 'New building';
   $('#concept-submit').textContent = rename ? 'Save name' : 'Create building';
   $('#concept-preset-field').hidden = rename;
-  select.replaceChildren(...Object.entries(presets).map(([key, value]) => option(key, value.name)),
-    ...state.models.map((record) => option(record.id, record.name)));
+  select.replaceChildren(...Object.entries(presets).map(([key, value]) => option(key, value.name)), option('other', 'Other'));
+  $('#concept-other').replaceChildren(option('custom', customForm.name), ...state.models.map((record) => option(record.id, record.name)));
+  updateConceptOrigin();
+  $('#concept-site').hidden = rename;
   name.value = rename ? concept().name : '';
   dialog.showModal();
   name.focus();
+}
+
+function updateConceptOrigin() {
+  const preset = $('#concept-preset').value;
+  const rename = $('#concept-dialog').dataset.rename === 'true';
+  $('#concept-other-field').hidden = rename || preset !== 'other';
+  $('#concept-site').textContent = preset === 'other'
+    ? 'The studio assigns a schematic junction or garden-edge site.'
+    : sites[preset]?.name ?? '';
 }
 
 function setImportFeedback(message) {
@@ -600,7 +695,6 @@ async function importFile(file, source) {
   }
   importing = true;
   const owner = concept();
-  const target = active();
   const record = { id: id(), name: (source ? 'Studio III Arena' : file.name).slice(0, 150), extension, source };
   const input = $('#file-input');
   input.disabled = true;
@@ -622,10 +716,10 @@ async function importFile(file, source) {
     } else {
       state.models.push(record);
       loadedModels.set(record.id, parsed);
-      usePreset(target, 'imported', record.id);
+      save();
     }
     $('#import-dialog').close();
-    notify(sketch ? 'Sketch added to this building.' : 'Model imported and added to your presets.');
+    notify(sketch ? 'Sketch added to this building.' : 'Model added. Choose New building → Other to use it.');
   } catch (error) {
     console.error(error);
     setImportFeedback(`Could not import this file. ${error.message || 'Check the format or browser storage.'}`);
@@ -642,6 +736,20 @@ renderConcepts();
 renderStudy();
 save();
 
+$('.settings-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  if (tab) showSettingsTab(tab.id.slice(4));
+});
+$('.settings-tabs').addEventListener('keydown', (event) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = [...$('.settings-tabs').querySelectorAll('[role="tab"]:not([hidden])')];
+  const current = tabs.indexOf(event.target);
+  if (current < 0) return;
+  event.preventDefault();
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : (current + tabs.length + (event.key === 'ArrowRight' ? 1 : -1)) % tabs.length;
+  showSettingsTab(tabs[index].id.slice(4), true);
+});
 $('#compare-mode').onclick = () => { state.compare = true; renderStudy(); save(); };
 $('#single-mode').onclick = () => { state.compare = false; renderStudy(); save(); };
 $('#link-views').onclick = () => {
@@ -652,7 +760,13 @@ $('#link-views').onclick = () => {
 };
 $('#single-select').onchange = (event) => selectIteration(concept().iterations.find(({ id }) => id === event.target.value));
 $('#add-iteration').onclick = () => addIteration(active(), true);
-$('#reset-parameters').onclick = () => usePreset(active(), active().preset, active().modelId);
+$('#reset-parameters').onclick = () => {
+  const iteration = active();
+  Object.assign(iteration, buildingSettings(iteration.preset, iteration.site));
+  renderParameters();
+  queue(iteration, true);
+  save();
+};
 $('#grounding').onchange = (event) => {
   const iteration = active();
   iteration.grounding = event.target.value;
@@ -661,11 +775,6 @@ $('#grounding').onchange = (event) => {
   renderParameters();
   queue(iteration, true);
   save();
-};
-$('.preset-section').onclick = (event) => {
-  const button = event.target.closest('[data-preset]');
-  if (!button || button.getAttribute('aria-pressed') === 'true') return;
-  usePreset(active(), button.dataset.preset, button.dataset.modelId);
 };
 $('#concept-select').onchange = (event) => {
   state.conceptId = event.target.value;
@@ -686,8 +795,9 @@ $('#concept-form').onsubmit = (event) => {
   }
   if (dialog.dataset.rename === 'true') concept().name = name;
   else {
-    const preset = $('#concept-preset').value;
-    const created = makeConcept(presets[preset] ? preset : 'imported', name, presets[preset] ? undefined : preset);
+    const startingForm = $('#concept-preset').value;
+    const choice = startingForm === 'other' ? $('#concept-other').value : startingForm;
+    const created = makeConcept(formDetails(choice) ? choice : 'imported', name, formDetails(choice) ? undefined : choice);
     state.concepts.push(created);
     state.conceptId = created.id;
   }
@@ -696,6 +806,7 @@ $('#concept-form').onsubmit = (event) => {
   save();
   dialog.close();
 };
+$('#concept-preset').onchange = updateConceptOrigin;
 $('#concept-name').oninput = (event) => event.target.setCustomValidity('');
 $('#open-import').onclick = () => {
   setImportFeedback('');
@@ -705,8 +816,8 @@ $('#studio-arena').onclick = async () => {
   if (importing || loadingStudioArena) return;
   const saved = state.models.find(({ source }) => source === studioArenaUrl);
   if (saved && !invalidModels.has(saved.id)) {
-    usePreset(active(), 'imported', saved.id);
     $('#import-dialog').close();
+    notify('Studio III Arena is available under New building → Other.');
     return;
   }
   loadingStudioArena = true;
