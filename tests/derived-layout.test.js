@@ -1,97 +1,144 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Quaternion } from '../vendor/three.js';
 import { buildDefaults } from '../build-study.js';
 import { climateDefaults } from '../climate.js';
 import { routeDefaults, towerLinkDefaults } from '../connections.js';
+import { siteCells } from '../design/cells.js';
+import { districtRoutes } from '../design/district-routes.js';
+import { inCell } from '../design/site.js';
 import { applyMaterialStudy, clearMaterialStudy, defaultMaterialStudy } from '../materials.js';
 import { buildModel, disposeModel, presets } from '../models.js';
-import { fitParcel, surveyFor } from '../parcel-layout.js';
+import { surveyFor } from '../parcel-layout.js';
 
 function iteration(preset) {
-  const details = presets[preset];
+  const definition = presets[preset];
   return {
-    preset, params: { ...details.defaults }, site: preset, grounding: details.ground,
+    preset, params: { ...definition.defaults }, site: preset, grounding: definition.ground,
     routes: routeDefaults(preset), connections: structuredClone(towerLinkDefaults),
   };
 }
 
-test('each registered site uses its own parcel and fixed, metre-based route ports', () => {
+function near(a, b, tolerance = .0001) {
+  assert.ok(Math.abs(a - b) < tolerance, `${a} differs from ${b}`);
+}
+
+test('massing uses native cells, while rotated approaches keep metre-based network tie-ins', () => {
   for (const preset of Object.keys(presets)) {
-    const initial = iteration(preset);
-    const design = buildModel(initial);
-    const edited = structuredClone(initial);
-    edited.params.width *= 1.35;
-    edited.params.depth *= .82;
-    for (const path of Object.values(edited.routes)) Object.assign(path, { pattern: 'through', bearing: 24, gradeBias: 5 });
-    edited.climate = { ...climateDefaults, sunRoute: 75, windRoute: 55, wind: 70, shade: 80 };
-    const study = buildDefaults();
-    study.crossings.low = 'tunnel';
-    const built = buildModel(edited, undefined, study);
-    assert.ok(built.userData.parcelFit.parcel.length === 2);
-    assert.ok(built.getObjectByName('West Village terrain').userData.previewContext);
-    for (const [index, path] of design.userData.sitePlan.paths.entries()) {
-      const next = built.userData.sitePlan.paths[index];
-      const surveyed = surveyFor(preset).tiers[path.tier];
-      assert.deepEqual(path.port, surveyed.port);
-      assert.deepEqual(next.port, surveyed.port);
-      assert.deepEqual(next.endPort, surveyed.exit);
-      const at = next.points.at(-1);
-      assert.ok(Math.hypot(at[0] - surveyed.exit[0], at[1] - surveyed.exit[2]) < .00001);
-      assert.notDeepEqual(next.points, path.points);
+    const source = iteration(preset);
+    const baseline = buildModel(source);
+    const rotated = buildModel({ ...source, form: { rotation: 35 } });
+    assert.deepEqual(rotated.userData.sitePlan.parcels, siteCells[preset].map(({ ring }) => ring));
+    assert.ok(rotated.getObjectByName('Maya terrain · registered grade').userData.previewContext);
+    assert.equal(rotated.userData.design.rotation, 35);
+    assert.ok(rotated.userData.parcelFit.scale <= 1 && !rotated.userData.parcelFit.failed);
+    const cells = rotated.userData.sitePlan.parcels;
+    let checkedSlabs = 0;
+    rotated.getObjectByName('Form').traverse((part) => {
+      if (part.name !== 'Floor slab') return;
+      checkedSlabs += 1;
+      const points = part.geometry.attributes.position;
+      for (let i = 0; i < points.count; i += 1) {
+        assert.ok(cells.some((ring) => inCell(points.getX(i), points.getZ(i), ring)));
+      }
+    });
+    if (preset !== 'arena') assert.ok(checkedSlabs > 0);
+    const { paths } = rotated.userData.sitePlan;
+    for (const [index, path] of paths.entries()) {
+      const survey = surveyFor(preset).tiers[path.tier];
+      assert.deepEqual(path.port, survey.port);
+      assert.equal(path.mode, 'built');
+      assert.deepEqual(path.points[0], [survey.port[0], survey.port[2]]);
+      assert.equal(path.profile[0], survey.port[1]);
+      if (path.endPort) {
+        assert.deepEqual(path.points.at(-1), [survey.exit[0], survey.exit[2]]);
+        assert.equal(path.profile.at(-1), survey.exit[1]);
+      }
+      assert.notDeepEqual(path.points, baseline.userData.sitePlan.paths[index].points);
     }
-    disposeModel(design);
-    disposeModel(built);
+    disposeModel(baseline);
+    disposeModel(rotated);
   }
 });
 
-test('tower bridge seats follow two actual floors on one pitch and roof access is plumb', () => {
+test('tower gallery decks use fitted bearings at shared floor elevations', () => {
   const source = iteration('tower');
-  source.connections.sky = { ...source.connections.sky, mode: 'fabric', count: 3, width: 14 };
+  Object.assign(source.connections.sky, { mode: 'fabric', count: 3, width: 14 });
   source.connections.roof.mode = 'shell';
-  const build = buildModel(source);
-  const fit = build.userData.towerFit;
-  const fitted = fit.spans.filter(({ type }) => type === 'sky');
-  assert.equal(fitted.length, 3);
-  for (const entry of fitted) {
-    assert.ok(entry.floor > fit.podiumLevels);
-    assert.ok(entry.floor < Math.min(...fit.floors));
-    assert.ok(entry.width <= entry.requestedWidth && entry.openSpan > 1);
-  }
-  for (let i = 1; i < fitted.length; i += 1) {
-    const a = fitted[i - 1];
-    const b = fitted[i];
-    assert.ok(Math.abs((b.elevation - a.elevation) - (b.floor - a.floor) * fit.pitch) < 1e-8);
+  const model = buildModel(source);
+  const fit = model.userData.towerFit;
+  const spans = fit.spans.filter(({ type }) => type === 'sky').sort((a, b) => a.floor - b.floor);
+  assert.equal(spans.length, 3);
+  for (const span of spans) {
+    assert.ok(span.floor > fit.podiumLevels && span.floor < Math.min(...fit.floors));
+    assert.ok(span.width <= 14 && span.openSpan > 1 && span.curvature > 1);
+    near(span.elevation - spans[0].elevation, (span.floor - spans[0].floor) * fit.pitch);
   }
   const roof = fit.spans.find(({ type }) => type === 'roof');
   assert.equal(roof.floor, Math.min(...fit.floors));
-  const lift = build.getObjectByName('Lift and stair enclosure');
-  assert.ok(lift.quaternion.angleTo(new Quaternion()) < 1e-7);
-  assert.ok(build.getObjectByName('West bearing'));
-  assert.ok(build.getObjectByName('East bearing'));
-  disposeModel(build);
+  assert.ok(model.getObjectByName('Roof transfer gallery'));
+  assert.ok(model.getObjectByName('Tapered perimeter spine'));
+  disposeModel(model);
 });
 
-test('parcel limits and seating or venue links respond to dimensions and floor settings', () => {
-  assert.ok(fitParcel('arena', 210, 160).limiting);
-  const small = iteration('arena');
-  small.params.width = 70;
-  small.params.depth = 55;
-  small.params.rows = 27;
-  const arena = buildModel(small);
-  assert.ok(arena.userData.arenaFit.rows < 27);
-  assert.ok(arena.userData.arenaFit.seats > 0);
-  const casino = buildModel(iteration('casino'));
-  const fit = casino.userData.casinoFit;
-  assert.ok(fit.levels[0] > fit.levels[1]);
-  assert.deepEqual(fit.spans.map(({ index }) => index), [1, fit.levels[1]]);
-  disposeModel(arena);
-  disposeModel(casino);
+test('the casino ground branch reaches the separate stair and lift and scenario changes the exhibition', () => {
+  const source = iteration('casino');
+  const exhibition = buildModel(source);
+  assert.equal(exhibition.userData.sitePlan.paths.find(({ tier }) => tier === 'low').program, 'Public stair and lift');
+  assert.ok(exhibition.getObjectByName('Public branch to programme'));
+  assert.ok(exhibition.getObjectByName('Step-free lower landing'));
+  assert.ok(exhibition.getObjectByName('Changing exhibition'));
+  assert.ok(exhibition.getObjectByName('Separate controlled casino threshold'));
+  const quiet = buildModel({ ...source, params: { ...source.params, scenario: 'quiet' } });
+  assert.equal(quiet.getObjectByName('Changing exhibition'), undefined);
+  assert.ok(quiet.getObjectByName('Public exhibition deck'));
+  disposeModel(exhibition);
+  disposeModel(quiet);
 });
 
-test('finish changes preserve mesh positions and can restore the clay model', () => {
+test('route settings affect their geometry and climate assemblies reevaluate after rotation', () => {
+  const source = iteration('tower');
+  const bare = buildModel(source);
+  const responsive = { ...source, climate: { ...climateDefaults, month: 1, wind: 80, glazing: 75, enclosure: 75,
+    sunRoute: 95, windRoute: -20 } };
+  responsive.routes = { ...source.routes, moderate: { ...source.routes.moderate, mode: 'fabric', sweep: 28 } };
+  const shaded = buildModel(responsive);
+  const rotated = buildModel({ ...responsive, form: { rotation: 75 } });
+  assert.equal(bare.userData.environmentFit.shaded, 0);
+  assert.ok(shaded.userData.environmentFit.shaded > 0 && shaded.userData.environmentFit.warmScreens > 0);
+  assert.notEqual(shaded.userData.environmentFit.shaded, rotated.userData.environmentFit.shaded);
+  assert.notEqual(shaded.userData.environmentFit.windYaw, rotated.userData.environmentFit.windYaw);
+  assert.notDeepEqual(shaded.userData.sitePlan.paths[1].points, bare.userData.sitePlan.paths[1].points);
+  assert.ok(shaded.getObjectByName('Tensioned path membrane'));
+  for (const model of [bare, shaded, rotated]) disposeModel(model);
+});
+
+test('an arena tunnel keeps both registered deck heights and carries a lining', () => {
+  const detail = buildDefaults();
+  detail.crossings.low = 'tunnel';
+  const model = buildModel(iteration('arena'), undefined, detail);
+  const route = model.userData.sitePlan.paths.find(({ tier }) => tier === 'low');
+  const deck = surveyFor('arena').tiers.low;
+  assert.equal(route.profile[0], deck.port[1]);
+  assert.equal(route.profile.at(-1), deck.exit[1]);
+  assert.ok(model.getObjectByName('Arched tunnel lining'));
+  assert.ok(model.userData.arenaFit.seats > 0);
+  disposeModel(model);
+});
+
+test('district links are measured on the registered walking network', () => {
+  assert.equal(Object.keys(districtRoutes).length, 3);
+  for (const [site, routes] of Object.entries(districtRoutes)) {
+    assert.equal(routes.length, 2);
+    for (const route of routes) {
+      assert.ok(route.points.length > 8 && route.distance > 250);
+      assert.equal(districtRoutes[route.destination].find(({ destination }) => destination === site).distance, route.distance);
+    }
+  }
+});
+
+test('finish changes preserve mesh positions and restore the clay model', () => {
   const model = buildModel(iteration('arena'));
-  const target = model.getObjectByName('Swept canopy shell');
+  const target = model.getObjectByName('Pleated canopy skin');
   const original = target.material;
   const geometry = target.geometry;
   applyMaterialStudy(model, defaultMaterialStudy('arena'));

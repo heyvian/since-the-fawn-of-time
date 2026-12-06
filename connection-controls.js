@@ -147,12 +147,14 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
   const d = plan.depth * scale * .74;
   context.lineWidth = 1.75;
   context.beginPath();
-  if (plan.parcel) {
-    for (const [i, [x, z]] of plan.parcel.entries()) {
-      if (i === 0) context.moveTo(x * scale, z * scale);
-      else context.lineTo(x * scale, z * scale);
+  if (plan.parcels?.length) {
+    for (const ring of plan.parcels) {
+      for (const [i, [x, z]] of ring.entries()) {
+        if (i === 0) context.moveTo(x * scale, z * scale);
+        else context.lineTo(x * scale, z * scale);
+      }
+      context.closePath();
     }
-    context.closePath();
   } else context.roundRect(-w / 2, -d / 2, w, d, Math.min(w, d) * .25);
   context.fill();
   context.stroke();
@@ -180,7 +182,7 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
       else context.lineTo(...pixel(point));
     }
     context.stroke();
-    if (mode === 'off') continue;
+    if (mode === 'off' || !landing || !points.length) continue;
     context.beginPath();
     context.arc(...pixel(landing), context.lineWidth + 1.5, 0, 2 * Math.PI);
     context.fill();

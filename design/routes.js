@@ -93,6 +93,20 @@ function pathCost(direction, siteCenter, weight) {
   };
 }
 
+function approachWaypoint(start, end, limits, options) {
+  if (!options.orbit && Math.abs(options.signedSweep) < .08 && options.preference.amount < .12) return null;
+  const delta = end.clone().sub(start).setY(0);
+  const length = delta.length();
+  if (length < 8) return null;
+  const across = point(-delta.z, 0, delta.x).normalize();
+  const bend = options.orbit + options.signedSweep
+    + options.preference.direction.dot(across) * options.preference.amount * .8;
+  const offset = clamp(bend, -1.6, 1.6) * Math.min(length * .19, 8.75);
+  if (Math.abs(offset) < 1.25) return null;
+  const waypoint = start.clone().lerp(end, .52).addScaledVector(across, offset);
+  return limits.every((ring) => !inside(waypoint, ring, .04)) ? waypoint : null;
+}
+
 function roundedPath(points, blocks, radius) {
   const out = [points[0]];
   for (let i = 1; i < points.length - 1; i += 1) {
@@ -139,7 +153,9 @@ function profile(points, start, end, groundAt, mode, control) {
     const shape = Math.sin(Math.PI * t) ** 2;
     const grade = groundAt(q.x, q.z) + .11;
     const offset = control.gradeBias * .28 + (mode === 'elevated' ? control.clearance * .45 : 0);
-    const direct = start.y + (end.y - start.y) * fade + offset * shape;
+    const gradeProgress = mode === 'terrace' ? smooth(clamp(t / .42, 0, 1)) * .5
+      + smooth(clamp((t - .58) / .42, 0, 1)) * .5 : fade;
+    const direct = start.y + (end.y - start.y) * gradeProgress + offset * shape;
     const rise = Math.max(0, grade - direct) * shape;
     return q.clone().setY(direct + rise);
   });
@@ -154,6 +170,7 @@ export function solveApproach(start, portal, obstacles, options) {
     const fitted = Math.min(width, entry.width);
     if (fitted < 1.55) continue;
     const forecourt = gate.clone().addScaledVector(entry.normal, Math.max(3.1, fitted * .8 + 1.25));
+    const lead = forecourt.clone().addScaledVector(entry.normal, Math.max(2.5, fitted * .62));
     const allBlocks = obstacles
       .filter((block) => block.from < Math.max(start.y, gate.y) + 2.65 && block.to > Math.min(start.y, gate.y) + .15)
       .map(({ polygon, key }) => ({ polygon, key }));
@@ -161,16 +178,24 @@ export function solveApproach(start, portal, obstacles, options) {
     const hard = limits.filter(({ ring }) => !inside(start, ring, -.03));
     if (hard.length < limits.length) continue;
     const narrow = hard.map(({ ring }) => ring);
-    if (hard.some(({ ring, key }) => key !== entry.owner && enters(forecourt, gate, ring))) continue;
+    if (hard.some(({ ring, key }) => key !== entry.owner && enters(lead, gate, ring))) continue;
     const soft = allBlocks.map(({ polygon }) => expand(polygon, fitted / 2 + 1.65));
     const core = soft.filter((ring) => !inside(start, ring, .01) && !inside(forecourt, ring, .01));
     // First solve with an extra margin for curvature. The fallback has the same
     // minimum swept-width envelope but may have a tighter corner.
     const cost = pathCost(preference.direction, options.siteCenter, preference.amount);
-    const graph = [core, narrow].map((block) => walkGraph(start, forecourt, block, cost))
-      .find((path) => path?.every((q, i) => !i || narrow.every((ring) => !enters(path[i - 1], q, ring))));
-    if (!graph) continue;
-    const curve = roundedPath([...graph, gate], narrow, sweep);
+    function solve(a, b) {
+      return [core, narrow].map((block) => walkGraph(a, b, block, cost))
+        .find((path) => path?.every((q, i) => !i || narrow.every((ring) => !enters(path[i - 1], q, ring))));
+    }
+    const waypoint = approachWaypoint(start, lead, narrow, options);
+    const a = waypoint && solve(start, waypoint);
+    const b = waypoint && solve(waypoint, lead);
+    const graph = a && b ? [...a, ...b.slice(1)] : solve(start, lead);
+    const fallback = graph ?? solve(start, forecourt);
+    if (!fallback) continue;
+    const court = graph ? [forecourt, gate] : [gate];
+    const curve = roundedPath([...fallback, ...court], narrow, sweep);
     let candidate = 0;
     for (let i = 1; i < curve.length; i += 1) candidate += horizontalDistance(curve[i - 1], curve[i]);
     const gradeScore = Math.abs(start.y - gate.y) / Math.max(1, candidate);
@@ -200,7 +225,12 @@ export function solveThrough(start, end, obstacles, options, via) {
     const b = solve(via, end);
     if (a && b) graph = [...a, ...b.slice(1)];
   }
-  graph ??= solve(start, end);
+  if (!graph) {
+    const waypoint = approachWaypoint(start, end, hard, options);
+    const a = waypoint && solve(start, waypoint);
+    const b = waypoint && solve(waypoint, end);
+    graph = a && b ? [...a, ...b.slice(1)] : solve(start, end);
+  }
   if (!graph) return null;
   return profile(densify(roundedPath(graph, hard, sweep)), start, end, options.groundAt, options.mode, options);
 }

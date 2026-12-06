@@ -1,4 +1,4 @@
-import { courtyardPrograms, linkForms, routeForms, routePatterns, sites, tiers, towerPrograms } from './connections.js';
+import { courtyardPrograms, routeForms, routePatterns, tiers } from './connections.js';
 import { climateAt, months } from './climate.js';
 import { researchPrinciples } from './research.js';
 import { Box3, Vector3 } from './vendor/three.js';
@@ -6,97 +6,83 @@ import { currentMaterialStudy, finishCatalog, zones } from './materials.js';
 import { download } from './export.js';
 import { summariseBuildRoute } from './build-controls.js';
 import { crossingTypes, structuralSystems } from './build-study.js';
+import { critique, entryView, presets } from './design/catalog.js';
+import { languages, precedents } from './design/precedents.js';
+import { districtRoutes } from './design/district-routes.js';
+import { siteCells } from './design/cells.js';
+import { surveyedSites } from './site-survey.js';
+
+const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const heading = (degree) => compass[Math.round(degree / 45) % 8];
 
 function annotationList(iteration, baseline, mode, model) {
-  const notes = [];
+  const data = model.userData;
   const type = iteration.preset;
   const p = iteration.params;
-  const { parcelFit, towerFit, arenaFit, casinoFit } = model.userData;
-  if (parcelFit?.parcel) {
-    const parcel = parcelFit.parcel.map(Math.round).join(' × ');
-    notes.push(['Registered scale', `The highlighted plan parcel measures about ${parcel} m. The fit uses a ${parcelFit.setback} m study setback and gives a ${Math.round(parcelFit.width)} × ${Math.round(parcelFit.depth)} m design envelope.`]);
+  const notes = [];
+  const study = critique[type];
+  if (study) notes.push([study.heading, `${study.choices[p.scenario] ?? 'Current scenario'}. ${entryView[type][1]}`]);
+  if (data.parcelFit?.parcel) {
+    notes.push(['Cell and grade',
+      `${data.design.cells.map(({ label, area }) => `${label} · ${Math.round(area).toLocaleString()} m²`).join(' / ')}. Building rotated ${data.design.rotation}° from the parcel axis. Ground datum ${data.design.grade.toFixed(2)} m relative to the registered Maya context.${data.parcelFit.limiting ? ' The requested plan was reduced to fit.' : ''}`]);
   }
-  if (arenaFit) notes.push(['Seating fit', `${arenaFit.rows} of ${arenaFit.requested} requested rows fit between the field aisle, entry openings, and the canopy. Estimated ${arenaFit.seats.toLocaleString()} places at ${arenaFit.seatWidth} m per seat, before detailed aisle and egress checks.`]);
-  if (casinoFit) {
-    notes.push(['Shared venue levels', `Cultural centre and casino use a ${casinoFit.pitch.toFixed(1)} m floor grid. Upper and lower links meet fitted landings at common levels.`]);
-    for (const span of casinoFit.spans) notes.push([span.kind, `Level ${span.index} · ${span.openSpan.toFixed(1)} m clear span · ${span.width.toFixed(1)} m fitted deck.`]);
+  if (data.towerFit) {
+    const { pitch, podiumLevels, floors, requested, spans } = data.towerFit;
+    notes.push(['Public address and stable frame',
+      `Public terrace at level ${podiumLevels}. ${p.rooms} independent bays share the covered walk. Towers use ${pitch.toFixed(1)} m floor-to-floor and ${floors.join(' / ')} levels. The residential door remains separate.`]);
+    if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
+    for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
+      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The flared landings continue the occupied floor perimeter.`]);
+    if (data.towerFit.roofRequested && !spans.some(({ type }) => type === 'roof')) notes.push(['Roof transfer', 'No shared-level gallery with clear bearings fit at the shorter roof.']);
+    notes.push(['Seasonal courtyard', `${courtyardPrograms[iteration.courtyard.use]} beside the public walk. The courtyard and public route have separate footprints.`]);
   }
-  if (towerFit) {
-    notes.push(['Common tower floor grid', `${towerFit.floors.join(' / ')} upper levels on a ${towerFit.pitch.toFixed(1)} m floor-to-floor grid. ${towerFit.podiumLevels} public podium levels share a lift and connecting galleries.`]);
-    const count = towerFit.spans.filter(({type}) => type === 'sky').length;
-    if (count < towerFit.requested) notes.push(['Bridge fit limit', `${count} of ${towerFit.requested} skybridges fit after reserving the podium, roof landing, and vertical room for the chosen canopy.`]);
-    for (const bridge of towerFit.spans) notes.push([
-      bridge.type === 'roof' ? 'Roof transfer' : `Fitted skybridge · level ${bridge.floor}`,
-      `${bridge.openSpan.toFixed(1)} m clear span between rim bearings at +${bridge.elevation.toFixed(1)} m. ${bridge.width.toFixed(1)} m fitted deck.${bridge.type === 'roof' ? ' A level deck leaves the shorter roof, then an internal lift reaches the higher roof.' : ''}`,
-    ]);
+  if (data.casinoFit) {
+    notes.push(['Exhibition landing', `Public installation, overlook, stair and lift share level 1 with the cultural foyer. The casino has a recessed controlled door with ${p.recess}% setback intent.`]);
+    for (const span of data.casinoFit.spans) notes.push([span.kind, `A ${span.width.toFixed(1)} m wide deck follows a curved ${span.openSpan.toFixed(1)} m crossing at a matched floor level.`]);
   }
-  if (type === 'arena') notes.push(['Canopy and thresholds', `Roof sweep is ${p.gesture}% and entry porosity is ${p.aperture}%. Sweeping the canopy changes its crest. More porosity opens more concourse bays.`]);
-  if (type === 'casino') notes.push(['Encounter bridges', `Bridge extension is ${p.gesture}%. Higher values pull the two venues farther apart and broaden the upper promenade.`]);
-  if (type === 'tower') {
-    for (const [key, label] of [['sky', 'Skybridges'], ['roof', 'Roof connection']]) {
-      const { mode, count, level, width, tension, pressure, sag } = iteration.connections[key];
-      if (mode === 'off') {
-        notes.push([label, 'The tower volumes stay separate at this height.']);
-        continue;
-      }
-      const position = key === 'sky'
-        ? `${count} ${count === 1 ? 'span' : 'spans'} centered around ${level}% of the shorter tower’s height`
-        : 'A span anchored to the inner edge of each roof';
-      const material = ['fabric', 'bubble'].includes(mode)
-        ? ` Tension ${tension}% resists inflation ${pressure}%. Sag ${sag}% lowers the edge cables.`
-        : mode === 'shell' ? ' A constant curved section follows straight rulings.' : ' The straight truss carries the deck between the landings.';
-      notes.push([label, `${position} in ${linkForms[mode].toLowerCase()} form, with a ${width} m deck.${material}`]);
-    }
-    notes.push(['Seasonal courtyard', `${courtyardPrograms[iteration.courtyard.use]} occupies a ${iteration.courtyard.area}% activity footprint beside the public passage.`]);
+  if (data.arenaFit) {
+    const f = data.arenaFit;
+    notes.push(['Public passage and ticket threshold', `The ${p.passage} m requested public route stays outside the occupied bowl. Ticket doors are recessed beside the sheltered waiting terrace.`]);
+    notes.push(['Seating and canopy', `${f.rows}/${f.requested} rows fit at ${f.pitch.toFixed(2)} m row depth. Approx. ${f.seats.toLocaleString()} places. The crest rises toward the public/event split.`]);
   }
-  if (baseline && baseline !== iteration) {
-    const delta = [];
-    for (const [key, label] of [['width', 'width'], ['depth', 'depth'], ['height', 'height']]) {
-      const value = p[key] - baseline.params[key];
-      if (value) delta.push(`${value > 0 ? '+' : ''}${value}${type === 'imported' ? '%' : ' m'} ${label}`);
-    }
-    if (delta.length) notes.unshift([`Compared with ${baseline.name}`, delta.join(' · ')]);
-  }
-  for (const [tier, route] of Object.entries(iteration.routes)) {
-    const trace = sites[iteration.site].traces[tier];
-    const letter = tier === 'moderate' ? 'M' : tier[0].toUpperCase();
-    const destination = towerPrograms[route.program] ?? trace.label;
-    const summary = route.mode === 'off' ? 'The approach is disconnected in this iteration.'
-      : `${route.width} m ${routeForms[route.mode].toLowerCase()} keeps its network tie-in fixed. Interior grade bias ${route.gradeBias ?? 0} m. ${routePatterns[route.pattern]} toward ${destination.toLowerCase()}.`;
-    notes.push([`${letter} · ${tiers[tier].label} network — ${destination}`, summary]);
+  for (const result of data.buildMeasurements ?? []) {
+    const route = data.sitePlan.paths.find(({ tier }) => tier === result.tier);
+    const connection = `${result.sourceElevation.toFixed(1)} m fixed deck tie-in${result.exitElevation === undefined ? '' : ` → ${result.exitElevation.toFixed(1)} m network outlet`}`;
+    const summary = route.points.length ? summariseBuildRoute(result) : 'No deck was drawn at this width and orientation.';
+    const settings = iteration.routes[result.tier];
+    const resultWidth = route.points.length ? ` ${route.width.toFixed(1)} m clear deck.` : '';
+    notes.push([`${tiers[result.tier].label} route · ${route.program ?? route.label}`,
+      `${connection}. ${routeForms[settings.mode]}. ${routePatterns[settings.pattern]}.${resultWidth} ${summary}${result.failure ? ` ${result.failure}` : ''}`]);
   }
   const values = iteration.climate;
-  const climate = climateAt(values);
-  if (values.shadows || values.shade || values.glazing || values.wind || values.enclosure || values.sunRoute || values.windRoute) {
-    const sun = climate.altitude < 0 ? 'Sun below the horizon' : `Sun ${Math.round(climate.altitude)}° above the horizon`;
-    const interventions = [];
-    if (values.shade) interventions.push(`canopy projection ${values.shade}% on the sun-facing approach`);
-    if (values.glazing) interventions.push(`sun-facing glazing louvers at ${values.glazing}% depth`);
-    if (values.wind) interventions.push(`windward baffles ${values.wind}% coverage and ${values.porosity}% openness`);
-    if (values.sunRoute) interventions.push(`path curvature ${Math.abs(values.sunRoute)}% toward ${values.sunRoute > 0 ? 'sun' : 'shade'}`);
-    if (values.windRoute) interventions.push(`path curvature ${Math.abs(values.windRoute)}% toward the ${values.windRoute > 0 ? 'leeward' : 'windward'} side`);
-    if (values.enclosure) interventions.push(`seasonal enclosure ${values.enclosure}% with greater closure in colder months`);
-    notes.push(['Climate response', `${months[values.month]} at ${values.hour}:00 MST. ${sun}. ${climate.temperature} °C monthly mean and wind most often from ${climate.windLabel}.${interventions.length ? ` Geometry responds with ${interventions.join(', ')}.` : ''}`]);
+  const weather = climateAt(values);
+  const fit = data.environmentFit;
+  if (fit && (values.shade || values.glazing || values.wind || values.shadows || values.sunRoute || values.windRoute || values.enclosure)) {
+    const sides = fit.sunSides.join(', ') || 'none at this hour and fit';
+    const wind = fit.windSides.join(', ') || 'no wind-side panel fits the clear route';
+    notes.push(['Directional climate response', `${months[values.month]} at ${values.hour}:00 MST. Sun ${Math.round(weather.altitude)}° above horizon, ${Math.round(weather.bearing)}° bearing. Sun-facing sides ${sides}. ${fit.shaded} louvers project up to ${fit.windowProjection.toFixed(1)} m, with ${fit.visors} shaded arrivals. Wind from ${fit.wind} · deflectors ${wind}. Airflow is a geometric study.`]);
+    if (values.enclosure) notes.push(['Seasonal vestibules', `${fit.temperature.toFixed(1)} °C monthly mean. ${fit.warmScreens} removable side screens fit beside the thresholds.`]);
+    if (values.sunRoute || values.windRoute) notes.push(['Exposure and outdoor movement', `Solar preference ${values.sunRoute}% and leeward preference ${values.windRoute}%. The route solver weighs these preferences between fixed network tie-ins and open building thresholds.`]);
   }
+  if (baseline && baseline !== iteration) {
+    const delta = [['width', 'width'], ['depth', 'depth'], ['height', 'height']].flatMap(([key, label]) => {
+      const value = p[key] - baseline.params[key];
+      return value ? `${value > 0 ? '+' : ''}${value}${type === 'imported' ? '%' : ' m'} ${label}` : [];
+    });
+    if (delta.length) notes.push([`Compared with ${baseline.name}`, delta.join(' · ')]);
+  }
+  const reference = languages[data.design.language];
+  if (reference) notes.push([reference.label, reference.sources.map((key) => precedents[key].name).join(' · ') + '. ' + reference.note]);
   for (const [key, { label, effect }] of Object.entries(researchPrinciples)) {
     if (key === 'flow' && type === 'imported') continue;
-    const setting = iteration.research[key];
-    const before = baseline?.research[key];
-    const change = baseline && baseline !== iteration && before !== setting ? ` (baseline ${before}%)` : '';
-    notes.push([label, `${setting}%${change}. ${effect}`]);
+    notes.push([label, `${iteration.research[key]}%. ${effect}`]);
   }
+  if (mode === 'build' && iteration.build.system !== 'off') notes.push(['Route structure',
+    `${structuralSystems[iteration.build.system]} with up to ${iteration.build.span} m target bearing spacing and ${iteration.build.depth} cm route deck thickness.`]);
   if (mode !== 'design') {
-    const study = currentMaterialStudy(iteration);
-    if (study) notes.unshift([study.name, Object.entries(study.zones).map(([zone, finish]) => `${zones[zone]} · ${finishCatalog[finish].label}`).join(' / ') + `. Weathering ${study.weathering}%.`]);
-  }
-  for (const result of model.userData.buildMeasurements ?? []) {
-    const connection = `${result.sourceElevation.toFixed(1)} m fixed deck tie-in${result.exitElevation === undefined ? '' : ` → ${result.exitElevation.toFixed(1)} m fixed outlet`}`;
-    notes.push([`${tiers[result.tier].label} route · ${crossingTypes[result.crossing]}`, `${connection}. ${summariseBuildRoute(result)}`]);
-  }
-  if (mode === 'build') {
-    if (iteration.build.system !== 'off') notes.push(['Building load path',
-      `${structuralSystems[iteration.build.system]} with ${iteration.build.column} cm conceptual columns, ${iteration.build.span} m target support spacing, and ${iteration.build.depth} cm route deck thickness.`]);
-
+    const palette = currentMaterialStudy(iteration);
+    if (palette) notes.push([palette.name, Object.entries(palette.zones).map(([zone, finish]) =>
+      `${zones[zone]} · ${finishCatalog[finish].label}`).join(' / ') + `. Weathering ${palette.weathering}%.`]);
   }
   return notes;
 }
@@ -106,6 +92,8 @@ const views = {
   elevation: { title: 'South elevation', azimuth: 0, elevation: 0, zoom: .94 },
   section: { title: 'Section A–A', azimuth: 0, elevation: 0, zoom: .94 },
   axo: { title: 'South-east axonometric', azimuth: .68, elevation: .61, zoom: .94 },
+  arrival: { title: 'Eye-level threshold study', azimuth: .45, elevation: .22, zoom: 1 },
+  district: { title: 'District walking network', azimuth: 0, elevation: 0, zoom: 1 },
 };
 const elevations = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 };
 function drawingView(kind, direction) {
@@ -132,12 +120,12 @@ function drawingLabels(model, type, cut) {
   const markers = [];
   if (type !== 'section') {
     for (const { tier, points, mode, program, height } of model.userData.sitePlan.paths) {
-      if (mode === 'off') continue;
+      if (mode === 'off' || !points.length) continue;
       const [x, z] = points[Math.min(5, points.length - 1)];
       markers.push({ at: [x, type === 'plan' ? 0 : height * .55, z], label: `${tiers[tier].label} route${program ? ` · ${program}` : ''}`, color: tiers[tier].color });
     }
   }
-  const candidates = ['Canopy', 'Entrance thresholds', 'Encounter bridges', 'Skybridges', 'Roof-to-roof connection', 'Public podium', 'Climate response', 'Recessed passage', 'Building load path'];
+  const candidates = ['Folded roof', 'Sheltered meeting place', 'Recessed ticket doors', 'Encounter · public exhibition landing', 'Separate controlled casino threshold', 'Curved inter-tower connections', 'Elevated public terrace', 'Residential lobby address', 'Recessed passage', 'Sun-facing façade shading'];
   for (const [i, name] of candidates.entries()) {
     const part = model.getObjectByName(name);
     if (!part) continue;
@@ -148,6 +136,94 @@ function drawingLabels(model, type, cut) {
     markers.push({ at: [center.x, center.y, center.z], label: name, color: i % 2 ? '#634b3d' : '#622e42' });
   }
   return markers.slice(0, 8);
+}
+
+function districtMap(context, model, frame) {
+  const key = model.userData.sitePlan.district;
+  if (!key) {
+    context.fillStyle = '#584d48';
+    context.font = '15px system-ui';
+    context.fillText('District network drawings are available for the three registered presets.', frame.x + 24, frame.y + 32);
+    return;
+  }
+  const sites = Object.entries(surveyedSites);
+  const points = sites.flatMap(([id, survey]) => siteCells[id].flatMap(({ ring }) =>
+    ring.map(([x, z]) => [x + survey.origin[0], z + survey.origin[2]])));
+  const journeys = districtRoutes[key];
+  const scale = Math.min((frame.w - 120) / (Math.max(...points.map(([x]) => x)) - Math.min(...points.map(([x]) => x))),
+    (frame.h - 95) / (Math.max(...points.map(([, z]) => z)) - Math.min(...points.map(([, z]) => z))));
+  const x0 = (Math.max(...points.map(([x]) => x)) + Math.min(...points.map(([x]) => x))) / 2;
+  const z0 = (Math.max(...points.map(([, z]) => z)) + Math.min(...points.map(([, z]) => z))) / 2;
+  const screen = ([x, z]) => [frame.x + frame.w / 2 + (x - x0) * scale, frame.y + frame.h / 2 + (z - z0) * scale];
+  function trace(points) {
+    context.beginPath();
+    for (let i = 0; i < points.length; i += 1) {
+      const p = screen(points[i]);
+      if (i) context.lineTo(...p);
+      else context.moveTo(...p);
+    }
+  }
+  context.save();
+  context.beginPath();
+  context.rect(frame.x, frame.y, frame.w, frame.h);
+  context.clip();
+  for (const [, survey] of sites) {
+    for (const [tier, { mesh }] of Object.entries(survey.tiers)) {
+      context.fillStyle = tier === 'high' ? '#d1cdbe' : tier === 'moderate' ? '#d9d4c8' : '#dedacc';
+      const q = mesh.positions;
+      context.beginPath();
+      for (let i = 0; i < mesh.indices.length; i += 3) {
+        const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
+        context.moveTo(...screen([q[a] + survey.origin[0], q[a + 2] + survey.origin[2]]));
+        context.lineTo(...screen([q[b] + survey.origin[0], q[b + 2] + survey.origin[2]]));
+        context.lineTo(...screen([q[c] + survey.origin[0], q[c + 2] + survey.origin[2]]));
+        context.closePath();
+      }
+      context.fill();
+    }
+  }
+  const colors = ['#783d56', '#176b71'];
+  for (const [i, journey] of journeys.entries()) {
+    trace(journey.points);
+    context.strokeStyle = colors[i];
+    context.lineWidth = 2.9;
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    context.stroke();
+  }
+  for (const [type, survey] of sites) {
+    const cells = siteCells[type];
+    for (const { ring } of cells) {
+      trace(ring.map(([x, z]) => [x + survey.origin[0], z + survey.origin[2]]));
+      context.closePath();
+      context.fillStyle = type === key ? '#a06173' : '#e9dbcb';
+      context.strokeStyle = '#694457';
+      context.lineWidth = 1.4;
+      context.fill();
+      context.stroke();
+    }
+    const [x, y] = screen([survey.origin[0], survey.origin[2]]);
+    const found = journeys.find(({ destination }) => destination === type);
+    const label = presets[type].name;
+    context.font = '600 13px system-ui';
+    const textWidth = context.measureText(label).width;
+    const left = Math.min(frame.x + frame.w - textWidth - 16, Math.max(frame.x + 10, x - textWidth / 2));
+    context.fillStyle = '#f8f4ec';
+    context.fillRect(left - 5, y + 25, textWidth + 10, found ? 38 : 21);
+    context.fillStyle = type === key ? '#783d56' : '#352932';
+    context.fillText(label, left, y + 40);
+    if (found) {
+      context.font = '11px system-ui';
+      context.fillText(`${found.distance} m on network · ${heading(found.bearing)}`, left, y + 54);
+    }
+  }
+  context.fillStyle = '#36272d';
+  context.font = '600 12px system-ui';
+  context.fillText('N ↑', frame.x + 18, frame.y + 27);
+  const marker = Math.min(100, Math.floor((frame.w / 4) / scale / 10) * 10);
+  context.fillRect(frame.x + 18, frame.y + frame.h - 25, marker * scale, 1.5);
+  context.fillText(`${marker} m`, frame.x + 18, frame.y + frame.h - 29);
+  context.restore();
 }
 
 function compose(canvas, viewer, data, width, height, notesInImage) {
@@ -169,12 +245,14 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
   const imageHeight = pageHeight - imageY - 35;
   const render = document.createElement('canvas');
   const cut = kind === 'section' ? card.model.userData.sitePlan.depth * offset / 100 : undefined;
-  const project = viewer?.draw(render, card.model, view, false, {
-    width: Math.round(imageWidth * unit), height: Math.round(imageHeight * unit), cut,
-  });
+  const eye = kind === 'arrival' ? card.model.userData.arrivalView : undefined;
+  const project = kind !== 'district' ? viewer?.draw(render, card.model, view, false, {
+    width: Math.round(imageWidth * unit), height: Math.round(imageHeight * unit), cut, eye,
+  }) : undefined;
   context.fillStyle = '#eee7db';
   context.fillRect(imageX, imageY, imageWidth, imageHeight);
   if (project) context.drawImage(render, imageX, imageY, imageWidth, imageHeight);
+  if (kind === 'district') districtMap(context, card.model, { x: imageX, y: imageY, w: imageWidth, h: imageHeight });
 
   context.fillStyle = '#662d42';
   context.font = '600 11px system-ui';
@@ -188,10 +266,12 @@ function compose(canvas, viewer, data, width, height, notesInImage) {
   if (kind === 'section') {
     context.fillText(`Cut Z = ${cut.toFixed(1)} m · Looking north`, margin, pageHeight - 19);
   } else {
-    context.fillText(kind === 'plan' ? 'North ↑ · Schematic site context' : 'Concept study · Orthographic projection', margin, pageHeight - 19);
+    const footer = { plan: 'North ↑ · Studio III path-cell boundaries', district: 'Distances between network tie-ins · Studio III Maya deck mesh',
+      arrival: 'Perspective from the decision point · Eye height about 1.65 m' };
+    context.fillText(footer[kind] ?? 'Concept study · Orthographic projection', margin, pageHeight - 19);
   }
 
-  if (project) {
+  if (project && !eye) {
     const space = project.unitsPerPixel * unit;
     const segment = [5, 10, 20, 50, 100].find((length) => length / space > 38) ?? 100;
     const x = imageX + 9;
@@ -279,6 +359,11 @@ function updateDrawing(viewer) {
 export function openStudyDrawings(card, viewer, baseline, buildingName, mode) {
   if (!card.model) return;
   const notes = annotationList(card.iteration, baseline, mode, card.model);
+  for (const journey of districtRoutes[card.model.userData.sitePlan.district] ?? []) {
+    notes.push([`District walk · ${journey.name}`, `${journey.distance} m on the Maya-derived network toward ${heading(journey.bearing)} (${journey.bearing}°). Only coincident street levels count as junctions.`]);
+  }
+  dialog.querySelector('[data-drawing="district"]').hidden = !card.model.userData.sitePlan.district;
+  dialog.querySelector('[data-drawing="arrival"]').hidden = !card.model.userData.arrivalView;
   const title = `${buildingName} · ${card.iteration.name}`;
   current = { card, kind: 'plan', offset: 0, direction: 'south', title, notes };
   dialog.querySelector('#drawing-context').textContent = title;

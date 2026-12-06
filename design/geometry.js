@@ -110,10 +110,12 @@ export function solid(parent, rows, finish, name) {
       const q = v.toArray().filter((_, i) => i !== drop);
       return new T.Vector2(q[0], q[1]);
     });
-    const axisSign = (drop === 1 ? -1 : 1) * normal.getComponent(drop);
     const offset = rowIndex * count;
+    const outward = center(row).sub(center(rows[reverse ? 1 : rowIndex - 1]));
     for (const [a, b, c] of T.ShapeUtils.triangulateShape(projection, [])) {
-      const invert = reverse === (axisSign < 0);
+      const cross = row[b].clone().sub(row[a]).cross(row[c].clone().sub(row[a]));
+      if (cross.lengthSq() < 1e-12) continue;
+      const invert = cross.dot(outward) < 0;
       indices.push(offset + a, offset + (invert ? c : b), offset + (invert ? b : c));
     }
   }

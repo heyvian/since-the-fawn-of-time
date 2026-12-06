@@ -83,6 +83,7 @@
                 <h3 id="parameter-heading">DESIGN PARAMETERS</h3>
                 <button class="text-button" type="button" id="reset-parameters"><span data-icon="reset"></span> Reset</button>
               </div>
+              <div id="form-brief" class="form-brief"></div>
               <div id="parameters"></div>
             </section>
             <section class="references-section" id="references-section" aria-labelledby="references-heading" hidden>
@@ -106,6 +107,7 @@
                 <select id="grounding"></select>
               </div>
               <div id="site-parameters"></div>
+              <div id="site-placement"></div>
               <div id="route-controls"></div>
               <div class="build-readout" id="site-measurements"></div>
             </section>
@@ -160,6 +162,8 @@
           <button type="button" data-drawing="elevation" aria-pressed="false">Elevation</button>
           <button type="button" data-drawing="section" aria-pressed="false">Section</button>
           <button type="button" data-drawing="axo" aria-pressed="false">Axonometric</button>
+          <button type="button" data-drawing="arrival" aria-pressed="false">Eye level</button>
+          <button type="button" data-drawing="district" aria-pressed="false">District network</button>
         </div>
         <label id="elevation-direction" hidden>Facing <select id="drawing-direction" aria-label="Elevation direction">
           <option value="south">South</option><option value="east">East</option><option value="north">North</option><option value="west">West</option>

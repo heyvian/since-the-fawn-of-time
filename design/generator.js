@@ -1,0 +1,155 @@
+import { Box3, Group, Raycaster, Vector3 } from '../vendor/three.js';
+import { buildDefaults } from '../build-study.js';
+import { researchDefaults } from '../research.js';
+import { presets, formDetails, importedDefaults } from './catalog.js';
+import { environmentFor, renderEnvironment } from './environment.js';
+import { prepareForm, renderForm } from './forms.js';
+import { clamp, group, horizontalDistance, lateral, point } from './geometry.js';
+import { createSite, fitForm, layoutNetwork, renderContext, renderGround, renderNetwork } from './site.js';
+import { hull, makeLanding } from './routes.js';
+
+function importedPlan(model, p, ctx) {
+  const form = new Group();
+  const geometry = model.clone(true);
+  geometry.scale.set(p.width / 100, p.height / 100, p.depth / 100);
+  form.add(geometry);
+  form.rotation.y = (p.gesture * Math.PI / 180) - ctx.a;
+  const min = new Box3().setFromObject(form).min;
+  form.position.y = ctx.grade - min.y;
+  const box = new Box3().setFromObject(form);
+  const minX = box.min.x, maxX = box.max.x, minZ = box.min.z, maxZ = box.max.z;
+  const y = ctx.grade + .35;
+  const ring = [
+    point(minX, y, minZ), point((minX + maxX) / 2, y, minZ), point(maxX, y, minZ),
+    point(maxX, y, (minZ + maxZ) / 2), point(maxX, y, maxZ), point((minX + maxX) / 2, y, maxZ),
+    point(minX, y, maxZ), point(minX, y, (minZ + maxZ) / 2),
+  ];
+  const targets = Object.fromEntries(Object.keys(ctx.ports).map((key) => [key, {
+    candidates: [1, 3, 5, 7].map((i) => makeLanding(ring, i, y, 4.2, 'imported')),
+  }]));
+  return { form, targets, court: null, obstacles: [{ key: 'imported', from: ctx.grade, to: box.max.y, polygon: hull(ring) }] };
+}
+
+function measureClearances(form, routes) {
+  const parts = [];
+  form.updateWorldMatrix(true, true);
+  form.traverse((part) => {
+    if (part.isMesh) parts.push({ part, bounds: new Box3().setFromObject(part) });
+  });
+  const ray = new Raycaster(point(), point(0, 1, 0), .10, 18);
+  for (const route of routes) {
+    if (route.tunnel || !route.points.length) continue;
+    let clearance = Infinity;
+    const { points } = route;
+    const step = Math.max(1, Math.floor(points.length / 32));
+    for (let i = step; i < points.length - 2; i += step) {
+      const across = lateral(points, i);
+      for (const fraction of [-.38, 0, .38]) {
+        const q = points[i].clone().addScaledVector(across, route.width * fraction);
+        const hits = parts.filter(({ bounds: { min, max } }) => q.x >= min.x && q.x <= max.x
+          && q.z >= min.z && q.z <= max.z && q.y + .10 < max.y && q.y + 18 >= min.y);
+        ray.ray.origin.copy(q);
+        const first = ray.intersectObjects(hits.map(({ part }) => part), false)[0];
+        if (first) clearance = Math.min(clearance, first.distance);
+      }
+    }
+    if (Number.isFinite(clearance)) route.clearance = clearance;
+  }
+}
+
+export function generate(iteration, imported, detailing) {
+  const type = iteration.preset;
+  if (type === 'imported' && !imported) return null;
+  const base = formDetails(type)?.defaults ?? importedDefaults;
+  const values = { ...base, ...iteration.params };
+  const research = { ...researchDefaults, ...iteration.research };
+  const params = {
+    ...values,
+    fluidity: clamp(values.fluidity + (research.flow - 40) * .4, 0, 100),
+    aperture: clamp((values.aperture ?? 48) + (research.threshold - 40) * .53, 0, 100),
+    overlook: clamp((values.overlook ?? 62) + (research.encounter - 35) * .48, 0, 100),
+    meeting: clamp((values.meeting ?? 70) + (research.encounter - 35) * .47, 0, 100),
+    recess: clamp((values.recess ?? 50) + (research.threshold - 40) * .26, 0, 100),
+  };
+  const request = { ...iteration, research, courtyard: { use: 'terrace', area: 68, ...iteration.courtyard } };
+  const site = createSite(type, request, params);
+  const grade = site.grade + ({ lift: .58, cut: -.17, through: .12, landform: .20 }[iteration.grounding] ?? 0);
+  const detail = detailing ? { ...buildDefaults(), ...detailing, crossings: { ...buildDefaults().crossings, ...detailing.crossings } } : null;
+  const environment = environmentFor(iteration.climate, site.a, params);
+  const ctx = { ...site, grade, environment, detail, iteration: request, params };
+  ctx.terrace = (groundFloor, pitch, requested, max = 4) => {
+    // Seek the requested programme level while checking the actual approach rise.
+    const port = site.ports.high;
+    const minimumRun = Math.max(8, horizontalDistance(port, site.pointAt) - 9);
+    const levels = Array.from({ length: Math.max(1, Math.min(4, max)) }, (_, i) => i + 1);
+    levels.sort((a, b) => {
+      const score = (n) => Math.abs(n - requested) * 1.85
+        + Math.max(0, Math.abs(groundFloor + n * pitch - port.y) / minimumRun - .065) * 55;
+      return score(a) - score(b);
+    });
+    return groundFloor + levels[0] * pitch;
+  };
+  const root = new Group();
+  root.name = 'Building';
+  renderGround(root, ctx);
+  const form = group(root, 'Form');
+  let plan;
+  let fit;
+  if (type === 'imported') {
+    plan = importedPlan(imported, params, ctx);
+    plan.form.name = 'Imported form';
+    form.add(plan.form);
+  } else {
+    const resolved = fitForm(site, params, (candidate) => prepareForm(type, candidate, ctx));
+    ({ plan, fit } = resolved);
+    ctx.params = resolved.params;
+  }
+  const routes = layoutNetwork(type, request, ctx, plan);
+  ctx.routes = routes;
+  const solarPanels = [];
+  const gates = routes.filter(({ entry }) => entry).map(({ entry }) => entry);
+  if (type !== 'imported') root.userData.arrivalView = renderForm(form, type, ctx.params, ctx, plan, gates, solarPanels);
+  if (detail) measureClearances(form, routes);
+  renderNetwork(root, routes, ctx);
+  renderContext(root, ctx, routes.filter(({ tunnel }) => tunnel).map(({ tunnel, width }) => ({ ...tunnel, width })));
+  ctx.courtPoint = plan.court;
+  root.userData.environmentFit = renderEnvironment(root, solarPanels, routes, ctx);
+  root.userData.solarLight = request.climate?.shadows ? environment.climate.sun : null;
+  root.userData.size = new Box3().setFromObject(form).getSize(new Vector3());
+  root.userData.parcelFit = fit;
+  root.userData.towerFit = plan.pair && type === 'tower' ? {
+    pitch: plan.pitch, podiumLevels: plan.terraceIndex, floors: plan.pair.map((body) => body.rings.length - 1),
+    available: plan.pair[0].rings.length - plan.terraceIndex - 2, requested: plan.requested, roofRequested: plan.roofRequested,
+    spans: plan.bridges.map(({ type, floor, gallery }) => ({
+      type, floor, elevation: gallery.start.point.y, width: gallery.width, openSpan: gallery.span, curvature: gallery.depth,
+    })),
+  } : undefined;
+  root.userData.arenaFit = form.userData.arenaFit;
+  root.userData.casinoFit = form.userData.casinoFit;
+  root.userData.design = {
+    language: params.language, scenario: params.scenario, sanctuary: params.sanctuary,
+    orientation: site.a * 180 / Math.PI, grade, cells: site.cells.map(({ label, area }) => ({ label, area })),
+    rotation: request.form?.rotation ?? 0, boundary: request.form?.boundary ?? 'fit',
+    panelModule: params.fabrication,
+  };
+  root.userData.sitePlan = {
+    paths: routes.map(({ tier, source, points, width, start, outlet, entry, failure }) => ({
+      tier, port: start.toArray(), endPort: outlet?.toArray(), points: points.map((q) => [q.x, q.z]),
+      profile: points.map((q) => q.y),
+      mode: points.length ? 'built' : 'unfitted', width, program: entry?.program, label: source.label, failure,
+      landing: entry ? [entry.point.x, entry.point.z] : points.length ? [points.at(-1).x, points.at(-1).z] : null,
+      height: entry?.point.y ?? points.at(-1)?.y ?? start.y,
+    })),
+    width: site.dimensions[0], depth: site.dimensions[1], name: site.cells.map(({ label }) => label).join(' / '),
+    parcel: site.cells[0].ring, parcels: site.cells.map(({ ring }) => ring), district: site.survey ? type : null,
+    origin: site.survey?.origin,
+  };
+  root.userData.buildMeasurements = routes.map((route) => ({
+    tier: route.tier, length: route.length ?? 0, steepest: route.steepest ?? 0,
+    sourceElevation: route.start.y, exitElevation: route.outlet?.y, clearance: route.clearance ?? null,
+    crossing: route.tunnel ? 'tunnel' : route.choice === 'elevated' ? 'elevated' : 'original',
+    headroom: route.tunnel ? detail.headroom / 10 : null, failure: route.failure,
+    requestedCrossing: route.choice, clearanceTarget: detail?.headroom / 10 || null,
+  }));
+  return root;
+}

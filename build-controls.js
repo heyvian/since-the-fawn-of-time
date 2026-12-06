@@ -49,13 +49,12 @@ export function renderBuildControls(host, iteration, slider, changed) {
 
 export function summariseBuildRoute(result) {
   const grade = Math.round(result.steepest * 100);
-  const overhead = result.occupied ? 'Possible overlap with massing'
-    : result.clearance === null ? 'Open above in the sampled massing'
-      : `${result.clearance.toFixed(1)} m sampled overhead clearance`;
+  const overhead = result.clearance === null ? ''
+    : ` ${result.clearance.toFixed(1)} m sampled overhead clearance${result.clearance < result.clearanceTarget ? ' · below target' : ''}.`;
   const lining = result.headroom === null ? '' : ` · Lining headroom ${result.headroom.toFixed(1)} m`;
   const decision = result.requestedCrossing === 'tunnel' && result.crossing !== 'tunnel'
     ? ' Required tunnel cover did not fit, so the surface connection remains.' : '';
-  return `${Math.round(result.length)} m run · Max sampled grade ${grade}%${lining}. ${overhead}.${decision}`;
+  return `${Math.round(result.length)} m run · Max sampled grade ${grade}%${lining}.${overhead}${decision}`;
 }
 
 export function renderBuildReadout(results) {

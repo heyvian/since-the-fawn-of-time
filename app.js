@@ -6,6 +6,8 @@ import { openStudyDrawings } from './study-drawings.js';
 import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog } from './materials.js';
 import { renderMaterialControls } from './material-controls.js';
 import { buildDefaults } from './build-study.js';
+import { critique, critiqueSources } from './design/catalog.js';
+import { languages, precedents } from './design/precedents.js';
 import { renderBuildControls, renderBuildReadout, summariseBuildRoute } from './build-controls.js';
 import { drawSitePlan, renderConnectionControls } from './connection-controls.js';
 import { createViewer, initialView } from './viewer.js';
@@ -37,12 +39,13 @@ function buildingSettings(preset, site) {
     courtyard: preset === 'tower' ? { use: 'terrace', area: 68 } : undefined,
     climate: { ...climateDefaults },
     research: { ...researchDefaults },
+    form: { rotation: 0, boundary: 'fit' },
   };
 }
 
 function makeIteration(preset, name, modelId, site) {
   return {
-    id: id(), preset, name, modelId, ...buildingSettings(preset, site), view: initialView(),
+    id: id(), preset, name, modelId, ...buildingSettings(preset, site), view: initialView(preset),
     materialStudies: [defaultMaterialStudy(preset)], activeMaterial: 'base', build: buildDefaults(),
   };
 }
@@ -56,10 +59,10 @@ function makeConcept(preset, name, modelId) {
 function initialState() {
   const concept = makeConcept('arena', 'Arena study');
   const baseline = concept.iterations[0];
-  baseline.name = 'Folded canopy';
-  Object.assign(baseline.params, { gesture: 36, fluidity: 28 });
-  const option = makeIteration('arena', 'Open canopy', undefined, 'arena');
-  Object.assign(option.params, { width: 143, depth: 103, height: 40, gesture: 96, fluidity: 96, ground: 48 });
+  baseline.name = 'Oblique canopy';
+  Object.assign(baseline.params, { language: 'folded', gesture: 39, fluidity: 32, scenario: 'everyday' });
+  const option = makeIteration('arena', 'Continuous canopy', undefined, 'arena');
+  Object.assign(option.params, { width: 143, depth: 103, height: 40, gesture: 83, fluidity: 91, ground: 48, language: 'ribbon' });
   option.grounding = 'lift';
   concept.iterations.push(option);
   return { conceptId: concept.id, concepts: [concept], models: [], compare: true, linked: true, mode: 'design' };
@@ -96,6 +99,7 @@ function loadState() {
             iteration.params = { ...defaults.params, ...iteration.params };
             iteration.climate = { ...defaults.climate, ...iteration.climate };
             iteration.research = { ...defaults.research, ...iteration.research };
+            iteration.form = { ...defaults.form, ...iteration.form };
             if (preset === 'tower') iteration.courtyard = { ...defaults.courtyard, ...iteration.courtyard };
             for (const field of ['routes', 'connections']) {
               if (!defaults[field]) continue;
@@ -283,6 +287,12 @@ function renderClimate(iteration, changed) {
   source.rel = 'noopener noreferrer';
   source.className = 'climate-source';
   source.textContent = '2025 hourly observations · Calgary Intl A';
+  const location = document.createElement('div');
+  location.className = 'form-field';
+  location.append(selectField('climate-wind-strategy', 'Courtyard airflow intent', {
+    sheltered: 'Deflect wind from the court', vented: 'Keep a flow-through opening', neutral: 'Neutral massing',
+  }, iteration.params.sanctuary ?? 'neutral', (value) => { iteration.params.sanctuary = value; changed(true); }));
+  if (iteration.preset !== 'imported') host.append(location);
   host.append(source);
   refresh();
 }
@@ -314,6 +324,8 @@ function renderParameters() {
   const sliderFor = (spec) => sliderRow('parameter', spec, iteration.params, () => changed(false));
   $('#parameters').replaceChildren(...all.filter((spec) => !isSite(spec)).map(sliderFor));
   $('#site-parameters').replaceChildren(...all.filter(isSite).map(sliderFor));
+  renderFormBrief(iteration, changed);
+  renderSitePlacement(iteration, changed);
   const ground = $('#grounding');
   ground.replaceChildren(...Object.entries(grounding[iteration.preset]).map(([value, label]) => option(value, label)));
   ground.value = iteration.grounding;
@@ -324,6 +336,69 @@ function renderParameters() {
   drawSitePlan(cards.get(iteration.id)?.model?.userData.sitePlan);
   renderFitStudy(cards.get(iteration.id)?.model);
   renderModeSettings();
+}
+
+function selectField(id, label, values, selected, onChange) {
+  const field = document.createElement('label');
+  field.className = 'form-field';
+  field.textContent = label;
+  const select = document.createElement('select');
+  select.id = id;
+  for (const [key, text] of Object.entries(values)) select.add(new Option(text, key));
+  select.value = selected;
+  select.onchange = () => onChange(select.value);
+  field.append(select);
+  return field;
+}
+
+function renderFormBrief(iteration, changed) {
+  const host = $('#form-brief');
+  host.replaceChildren();
+  if (iteration.preset === 'imported') return;
+  const p = iteration.params;
+  const brief = critique[iteration.preset];
+  const sources = document.createElement('p');
+  sources.className = 'inspector-help';
+  function describe() {
+    const choice = languages[p.language] ?? languages.ribbon;
+    sources.textContent = choice.note + ' ';
+    choice.sources.forEach((key, index) => {
+      const reference = precedents[key];
+      if (index) sources.append(' · ');
+      const link = document.createElement('a');
+      link.href = reference.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = reference.name;
+      sources.append(link);
+    });
+  }
+  host.append(selectField('form-language', 'Form language', Object.fromEntries(Object.entries(languages).map(([key, { label }]) => [key, label])),
+    p.language, (language) => { p.language = language; describe(); changed(true); }), sources);
+  describe();
+  if (!brief) return;
+  const title = document.createElement('h3');
+  title.textContent = brief.heading;
+  title.className = 'critique-heading';
+  host.append(title, selectField('occupancy-scenario', 'Occupancy scenario', brief.choices, p.scenario, (value) => {
+    p.scenario = value;
+    changed(true);
+  }));
+  for (const spec of brief.settings) host.append(sliderRow('critique', spec, p, () => changed(false)));
+}
+
+function renderSitePlacement(iteration, changed) {
+  const host = $('#site-placement');
+  host.replaceChildren();
+  host.append(sliderRow('placement', ['rotation', 'Rotate building on site', -90, 90, '°'], iteration.form, () => changed(false)));
+  if (iteration.preset !== 'imported') {
+    host.append(selectField('placement-boundary', 'Cell fit', { fit: 'Fit to registered cell', overhang: 'Test upper-level overhang' },
+      iteration.form.boundary, (value) => { iteration.form.boundary = value; changed(true); }));
+  }
+  const note = document.createElement('p');
+  note.className = 'inspector-help';
+  note.textContent = 'Network tie-ins and weather directions stay fixed as the building rotates.';
+  host.append(note);
 }
 
 function renderFitStudy(model) {
@@ -340,9 +415,13 @@ function renderFitStudy(model) {
   if (!host.hidden) {
     const fit = data.parcelFit;
     const line = document.createElement('strong');
-    line.textContent = `Registered parcel ${fit.parcel.map(Math.round).join(' × ')} m`;
+    const ids = data.design?.cells.map(({ label }) => label).join(' / ');
+    line.textContent = `${ids || 'Registered site'} · ${fit.parcel.map(Math.round).join(' × ')} m`;
     const context = document.createElement('p');
-    context.textContent = `Fitted envelope ${Math.round(fit.width)} × ${Math.round(fit.depth)} m${fit.limiting ? ` · Limited by the ${fit.setback} m study setback` : ''}`;
+    const size = data.size;
+    context.textContent = `Resolved massing ${Math.round(size.x)} × ${Math.round(size.z)} m${fit.limiting ? ` · Reduced to fit the cell` : ''}`;
+    if (fit.failed) context.textContent += ' · Fit needs review.';
+
     host.append(line, context);
     if (data.towerFit) {
       const report = data.towerFit;
@@ -371,7 +450,7 @@ function renderFitStudy(model) {
     const details = document.createElement('p');
     const title = document.createElement('strong');
     title.textContent = `${result.tier[0].toUpperCase()}${result.tier.slice(1)} · Tie-in ${result.sourceElevation.toFixed(1)} m${result.exitElevation === undefined ? '' : ` → ${result.exitElevation.toFixed(1)} m`}`;
-    details.append(title, summariseBuildRoute(result));
+    details.append(title, result.failure ? result.failure : summariseBuildRoute(result));
     routes.append(details);
   }
 }
@@ -701,7 +780,7 @@ function makeCard(iteration) {
     save();
   };
   element.querySelector('.iteration-letter').onclick = () => selectIteration(iteration);
-  element.querySelector('.fit-button').onclick = () => setView(iteration, initialView());
+  element.querySelector('.fit-button').onclick = () => setView(iteration, initialView(iteration.preset));
   const field = element.querySelector('.iteration-name');
   field.value = iteration.name;
   field.addEventListener('focus', () => selectIteration(iteration));
@@ -821,7 +900,7 @@ function addIteration(source, generate) {
     params: { ...source.params }, view: { ...source.view },
     routes: structuredClone(source.routes), connections: structuredClone(source.connections),
     courtyard: structuredClone(source.courtyard), climate: { ...source.climate }, research: { ...source.research },
-    materialStudies: structuredClone(source.materialStudies), build: structuredClone(source.build),
+    materialStudies: structuredClone(source.materialStudies), build: structuredClone(source.build), form: { ...source.form },
   };
   if (generate && state.mode === 'design') {
     for (const [key, , min, max] of specs(iteration)) {

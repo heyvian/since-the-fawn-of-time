@@ -1,6 +1,10 @@
 import * as T from './vendor/three.js';
 
-export const initialView = () => ({ azimuth: .60, elevation: .63, zoom: 1, panX: 0, panY: 0 });
+export const initialView = (preset) => ({
+  azimuth: preset === 'tower' ? -.34 : preset === 'casino' ? 1.16 : .60,
+  elevation: preset === 'tower' ? .48 : .63,
+  zoom: 1, panX: 0, panY: 0,
+});
 
 function cutEdges(model, cut) {
   const positions = [];
@@ -44,6 +48,7 @@ export function createViewer() {
 
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera();
+  const eyeCamera = new T.PerspectiveCamera(63, 1, .18, 1200);
   const hemisphere = new T.HemisphereLight('#fff9e8', '#aa9b86', 2.05);
   scene.add(hemisphere);
   const key = new T.DirectionalLight('#fff2dc', 2.45);
@@ -73,6 +78,13 @@ export function createViewer() {
     const bounds = new T.Box3().makeEmpty();
     for (const part of model.children) {
       if (!part.userData.previewContext) bounds.union(new T.Box3().setFromObject(part));
+    }
+    const focus = model.getObjectByName('Form');
+    if (!options.width && focus?.children.length) {
+      const body = new T.Box3().setFromObject(focus);
+      const near = body.getSize(new T.Vector3()).multiplyScalar(.23);
+      near.y *= .28;
+      bounds.intersect(body.expandByVector(near));
     }
     const center = bounds.getCenter(new T.Vector3());
     const size = bounds.getSize(new T.Vector3());
@@ -127,7 +139,16 @@ export function createViewer() {
       lines = new T.LineSegments(cutEdges(model, options.cut), cutLine);
       scene.add(lines);
     }
-    renderer.render(scene, camera);
+    const currentCamera = options.eye ? eyeCamera : camera;
+    if (options.eye) {
+      const { from, to } = options.eye;
+      eyeCamera.position.copy(from);
+      eyeCamera.lookAt(to);
+      eyeCamera.aspect = width / height;
+      eyeCamera.updateProjectionMatrix();
+      eyeCamera.updateMatrixWorld(true);
+    }
+    renderer.render(scene, currentCamera);
     renderer.clippingPlanes = [];
     if (contextGroup) contextGroup.visible = contextVisible;
     if (lines) {
@@ -138,7 +159,7 @@ export function createViewer() {
     clear(canvas);
     context.drawImage(renderer.domElement, 0, 0);
     scene.remove(model);
-    const projection = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const projection = new T.Matrix4().multiplyMatrices(currentCamera.projectionMatrix, currentCamera.matrixWorldInverse);
     const project = (x, y, z) => {
       const point = new T.Vector3(x, y, z).applyMatrix4(projection);
       return [(point.x + 1) * width / 2, (1 - point.y) * height / 2];

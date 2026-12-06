@@ -279,3 +279,7 @@ dialog.drawing-dialog { position: fixed; inset: 0; width: 100%; height: 100%; ma
 .fit-study strong { color: var(--ink); font-size: 11px; }
 .fit-study p { margin-top: 3px; }
 .viewport-scale { position: absolute; bottom: 14px; left: 14px; padding-top: 3px; border-top: 2px solid #514344; color: #3d3234; text-align: center; font-size: 10px; font-weight: 650; pointer-events: none; white-space: nowrap; }
+.form-brief { padding: 0 0 11px; border-bottom: 1px solid var(--line); margin-bottom: 11px; }
+.form-brief a { color: var(--accent); text-decoration-thickness: .08em; text-underline-offset: .15em; }
+.critique-heading { margin-top: 14px; color: var(--accent); letter-spacing: 0; font-size: 12px; }
+#site-placement { margin: 12px 0; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
