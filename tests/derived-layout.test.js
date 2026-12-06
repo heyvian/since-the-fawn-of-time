@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Vector3 } from '../vendor/three.js';
 import { buildDefaults } from '../build-study.js';
 import { climateDefaults } from '../climate.js';
 import { routeDefaults, towerLinkDefaults } from '../connections.js';
@@ -78,6 +79,51 @@ test('tower gallery decks use fitted bearings at shared floor elevations', () =>
   assert.ok(model.getObjectByName('Roof transfer gallery'));
   assert.ok(model.getObjectByName('Tapered perimeter spine'));
   disposeModel(model);
+});
+
+test('all tower gallery forms have a closed skin and a glazed weather door at the roof terrace', () => {
+  for (const mode of ['rigid', 'shell', 'fabric', 'bubble']) {
+    const source = iteration('tower');
+    source.connections.sky.mode = mode;
+    source.connections.roof.mode = mode;
+    source.form = { rotation: mode === 'shell' ? 35 : 0 };
+    const model = buildModel(source);
+    const shells = [];
+    model.traverse((object) => {
+      if (object.name === 'Closed gallery enclosure') shells.push(object);
+    });
+    assert.equal(shells.length, 2);
+    assert.ok(model.getObjectByName('Glazed terrace door'));
+    assert.ok(model.getObjectByName('Glazed entrance doors and sidelights'));
+    for (const { geometry } of shells) {
+      const { index, attributes: { position } } = geometry;
+      const edges = new Map();
+      const a = new Vector3(), b = new Vector3(), c = new Vector3();
+      for (let i = 0; i < index.count; i += 3) {
+        const [u, v, w] = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+        a.fromBufferAttribute(position, u);
+        b.fromBufferAttribute(position, v).sub(a);
+        c.fromBufferAttribute(position, w).sub(a);
+        assert.ok(b.cross(c).lengthSq() > 1e-14, `${mode} has a degenerate face`);
+        for (const [from, to] of [[u, v], [v, w], [w, u]]) {
+          const key = from < to ? `${from}:${to}` : `${to}:${from}`;
+          const edge = edges.get(key) ?? { count: 0, direction: 0 };
+          edge.count += 1;
+          edge.direction += from < to ? 1 : -1;
+          edges.set(key, edge);
+        }
+      }
+      assert.ok([...edges.values()].every(({ count, direction }) => count === 2 && direction === 0));
+    }
+    const enclosure = shells[0];
+    const original = enclosure.material;
+    applyMaterialStudy(model, defaultMaterialStudy('tower'));
+    assert.equal(enclosure.material.length, 4);
+    assert.notEqual(enclosure.material[0], original[0]);
+    clearMaterialStudy(model);
+    assert.equal(enclosure.material, original);
+    disposeModel(model);
+  }
 });
 
 test('the casino ground branch reaches the separate stair and lift and scenario changes the exhibition', () => {

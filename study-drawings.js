@@ -32,7 +32,7 @@ function annotationList(iteration, baseline, mode, model) {
       `Public terrace at level ${podiumLevels}. ${p.rooms} independent bays share the covered walk. Towers use ${pitch.toFixed(1)} m floor-to-floor and ${floors.join(' / ')} levels. The residential door remains separate.`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
-      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The flared landings continue the occupied floor perimeter.`]);
+      `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
     if (data.towerFit.roofRequested && !spans.some(({ type }) => type === 'roof')) notes.push(['Roof transfer', 'No shared-level gallery with clear bearings fit at the shorter roof.']);
     notes.push(['Seasonal courtyard', `${courtyardPrograms[iteration.courtyard.use]} beside the public walk. The courtyard and public route have separate footprints.`]);
   }

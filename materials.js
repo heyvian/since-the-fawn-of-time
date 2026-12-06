@@ -59,10 +59,11 @@ export function currentMaterialStudy(iteration) {
   return iteration.materialStudies?.find(({ id }) => id === iteration.activeMaterial) ?? iteration.materialStudies?.[0];
 }
 
-function meshZone(mesh) {
-  const finish = mesh.userData.finish;
+function meshZone(mesh, finish) {
   if (finish === 'glass') return 'glazing';
   if (finish === 'patina') return 'patina';
+  if (finish === 'sail') return 'canopy';
+  if (mesh.userData.finishes) return finish === 'edge' ? 'canopy' : 'circulation';
   if (['water', 'ice', 'green'].includes(finish)) return null;
   const ancestry = [];
   for (let item = mesh; item; item = item.parent) ancestry.push(item.name);
@@ -126,12 +127,19 @@ export function applyMaterialStudy(model, study) {
   const materials = new Map();
   model.traverse((mesh) => {
     if (!mesh.isMesh || mesh.userData.previewContext) return;
-    const zone = meshZone(mesh);
-    const finish = zone && finishCatalog[study.zones[zone]];
-    if (!finish) return;
-    if (!materials.has(zone)) materials.set(zone, surface(finish, zone, study));
-    originals.set(mesh, mesh.material);
-    mesh.material = materials.get(zone);
+    function apply(key, original) {
+      const zone = meshZone(mesh, key);
+      const finish = zone && finishCatalog[study.zones[zone]];
+      if (!finish) return original;
+      if (!materials.has(zone)) materials.set(zone, surface(finish, zone, study));
+      return materials.get(zone);
+    }
+    const original = mesh.material;
+    const finishes = mesh.userData.finishes;
+    const styled = finishes ? finishes.map((key, i) => apply(key, original[i])) : apply(mesh.userData.finish, original);
+    if (styled === original) return;
+    originals.set(mesh, original);
+    mesh.material = styled;
   });
   assignments.set(model, { originals, materials });
 }

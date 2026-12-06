@@ -106,7 +106,8 @@ export async function to3dm(root) {
       const vertices = native.vertices();
       const faces = native.faces();
       try {
-        const color = mesh.material.color?.getHex() ?? 0xc1ada1;
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const color = material.color?.getHex() ?? 0xc1ada1;
         attributes.layerIndex = layer([...paths, name], { r: color >> 16, g: (color >> 8) & 255, b: color & 255, a: 255 });
         attributes.name = name;
         for (const [x, y, z] of data.positions()) vertices.add(x, -z, y);

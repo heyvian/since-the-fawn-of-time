@@ -58,8 +58,8 @@ export function renderConnectionControls(iteration, slider, changed) {
           changed(true);
         });
         fields.replaceChildren(form);
-        caption.textContent = settings.mode === 'shell' ? 'A curved section extruded along straight rulings.'
-          : ['fabric', 'bubble'].includes(settings.mode) ? 'Anchored membrane relaxed under an adjustable pressure load.' : '';
+        caption.textContent = settings.mode === 'off' ? ''
+          : 'A continuous deck, glazed walls and roof join both landings. The structural form shapes the roof and edge framing.';
         caption.hidden = !caption.textContent;
         if (settings.mode === 'off') return;
         const controls = key === 'sky' ? [...skySettings, ...shapeSettings] : shapeSettings;

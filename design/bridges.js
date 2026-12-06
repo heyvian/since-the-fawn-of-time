@@ -1,21 +1,22 @@
-import { beam, center, clamp, cubic, deck, group, horizontalDistance, lateral, mix, point, skin, smooth, solid } from './geometry.js';
+import { beam, buffer, center, clamp, cubic, group, horizontalDistance, lateral, mesh, mix, point, smooth, solid } from './geometry.js';
+import { portalBreaks, portalPoint } from './portals.js';
 import { hull, inside, makeLanding, sweptCrossings } from './routes.js';
 
 function arcPort(ring, i, width, owner) {
   return makeLanding(ring, i, ring[0].y, width, owner);
 }
 
-function widthAt(span, width, flair, t) {
+function widthAt(width, flair, t) {
   const ends = 1 - Math.sin(Math.PI * t) ** .8;
   return width * (1 + flair * .38 * ends + .08 * Math.sin(Math.PI * t) ** 2);
 }
 
 function atPort(port, sign, wrap) {
-  return port.normal.clone().multiplyScalar(mix(.92, .35, wrap))
-    .addScaledVector(port.tangent, sign * mix(.27, .94, wrap)).normalize();
+  return port.normal.clone().multiplyScalar(mix(.96, .52, wrap))
+    .addScaledVector(port.tangent, sign * mix(.24, .76, wrap)).normalize();
 }
 
-export function fitGallery(a, b, settings, style) {
+export function fitGallery(a, b, settings) {
   const centerA = center(a);
   const centerB = center(b);
   const axis = centerB.clone().sub(centerA).setY(0).normalize();
@@ -53,123 +54,161 @@ export function fitGallery(a, b, settings, style) {
         const straightMiddle = start.point.clone().lerp(end.point, .5);
         const depth = horizontalDistance(middle, straightMiddle);
         const target = span * (.06 + wrap * .20 + Math.abs(settings.sweep) / 1500);
-        const folded = style === 'folded' ? span * .025 : 0;
         const score = Math.abs(depth - target) * 5 + span * .44 + Math.abs(centerA.clone().sub(start.point).dot(side) - centerB.clone().sub(end.point).dot(side)) * .7
           + (sign !== (settings.sweep < 0 ? -1 : 1) ? 1.4 : 0);
         if (selected && selected.score <= score) continue;
-        selected = { start, end, points: deck, width, span, depth, score, wrap, folded };
+        selected = { start, end, points: deck, width, span, depth, score, wrap };
       }
     }
   }
   return selected;
 }
 
-function structureSection(parent, gallery, settings, style, detail) {
-  const points = gallery.points;
-  const flair = gallery.wrap;
-  const width = (t) => widthAt(gallery.span, gallery.width, flair, t);
-  const depth = Math.max(detail?.depth / 100 || 0, gallery.span / 25, .42);
-  deck(parent, points, width, depth * .66, 'clay', 'Continuous deck slab');
-  const mode = settings.mode;
-  const spine = group(parent, 'Edge girders');
-  for (const sign of [-1, 1]) {
-    const rows = points.map((q, i) => {
-      const t = i / (points.length - 1);
-      const side = lateral(points, i).multiplyScalar(sign);
-      const rim = q.clone().addScaledVector(side, width(t) * .5);
-      const l = Math.sin(Math.PI * t) ** .85;
-      const root = depth * (.41 + .88 * l);
-      const crown = mode === 'rigid' ? .98 + l * .48 : 1.03 + l * (.64 + flair * .81);
-      return [
-        rim.clone().addScaledVector(side, -.55).setY(rim.y - root),
-        rim.clone().addScaledVector(side, .14 + l * .18).setY(rim.y - root * .7),
-        rim.clone().addScaledVector(side, .29 + l * .29).setY(rim.y + crown * .53),
-        rim.clone().addScaledVector(side, .09).setY(rim.y + crown),
-        rim.clone().addScaledVector(side, -.28).setY(rim.y + crown * .84),
-        rim.clone().addScaledVector(side, -.40).setY(rim.y + .17),
-      ];
-    });
-    solid(spine, rows, sign === 1 ? 'edge' : 'clay', 'Tapered perimeter spine');
-    const interior = group(parent, 'Bridge envelope');
-    const deckLevel = (q, side, t, high) => {
-      const offset = width(t) * (high ? .45 : .475);
-      return q.clone().addScaledVector(side, offset).setY(q.y + (high ? 2.95 : 1.05));
-    };
-    if (mode === 'rigid') {
-      for (let i = 3; i < points.length - 5; i += 5) {
-        const a = i / (points.length - 1);
-        const b = (i + 5) / (points.length - 1);
-        beam(interior, deckLevel(points[i], lateral(points, i).multiplyScalar(sign), a, i % 2 === 0),
-          deckLevel(points[i + 5], lateral(points, i + 5).multiplyScalar(sign), b, i % 2 !== 0),
-          .18, 'shade', 'Diagonal spine brace');
-      }
-    } else {
-      const rails = points.slice(2, -2).map((q, i) => {
-        const side = lateral(points, i + 2).multiplyScalar(sign);
-        const t = (i + 2) / (points.length - 1);
-        return [deckLevel(q, side, t, false), deckLevel(q, side, t, true)];
-      });
-      skin(interior, rails, 'glass', 'Continuous enclosure');
-    }
-  }
+export const galleryOpeningWidth = (gallery) => widthAt(gallery.width, gallery.wrap, 0);
 
-  if (mode !== 'rigid') {
-    const crown = settings.crown;
-    const panels = group(parent, 'Swept enclosure');
-    const tension = settings.tension / 100;
-    const pressure = settings.pressure / 100;
-    const sag = settings.sag / 100;
-    const count = style === 'folded' || mode === 'shell' ? 9 : 15;
-    const rows = points.map((q, i) => {
-      const t = i / (points.length - 1);
-      const side = lateral(points, i);
-      const section = Math.sin(Math.PI * t) ** 1.25;
-      const arch = mode === 'shell' ? crown * .26 : crown * (.17 + pressure * .24 * (1 - tension * .55));
-      return Array.from({ length: count }, (_, j) => {
-        const across = j / (count - 1) * 2 - 1;
-        const rise = (1 - across ** 2) * arch * section;
-        const eccentric = across * Math.sin(Math.PI * t) * flair * .43;
-        return q.clone().addScaledVector(side, across * width(t) * .51)
-          .setY(q.y + 2.96 + rise + eccentric - section * sag * (1 - tension) * .31);
-      });
-    });
-    const lining = rows.map((row, i) => row.map((q, j) => {
-      const t = i / (rows.length - 1);
-      const across = j / (row.length - 1);
-      const thickness = mode === 'bubble' ? .1 + .58 * pressure * Math.sin(Math.PI * t) * Math.sin(Math.PI * across) : .11;
-      return q.clone().setY(q.y - thickness);
-    }));
-    skin(panels, rows, mode === 'fabric' || mode === 'bubble' ? 'sail' : 'edge', 'Upper ruled surface');
-    skin(panels, lining, 'edge', 'Canopy soffit');
-    for (const j of [0, count - 1]) {
-      skin(panels, rows.map((row, i) => [row[j], lining[i][j]]), 'edge', 'Closed eave');
-    }
-    for (const i of [0, rows.length - 1]) {
-      skin(panels, [rows[i], lining[i]], 'edge', 'Landing edge closure');
-    }
-    if (detail) {
-      const seams = group(panels, 'Panel seams');
-      for (let i = 4; i < rows.length - 1; i += 5) {
-        for (let j = 0; j < count - 1; j += 1) {
-          beam(seams, rows[i][j], rows[i][j + 1], .045, 'shade', 'Formwork seam', 4);
-        }
-      }
+function outline(roof, deckHeight, sill, eave, crown) {
+  return [[0, deckHeight], [1, deckHeight], [1, sill], [1, eave],
+    ...roof.slice(0, -1).reverse().map((u) => [u, eave + crown(u)]), [0, sill]];
+}
+
+function bridgeShell(parent, rows, finishes) {
+  const count = rows[0].outer.length;
+  const stride = count * 2;
+  const positions = rows.flatMap(({ outer, inner }) => [...outer, ...inner].flatMap((q) => q.toArray()));
+  const faces = finishes.map(() => []);
+  const quad = (indices, a, b, c, d) => indices.push(a, b, c, b, d, c);
+  const last = rows.length - 1;
+  for (let r = 0; r < last; r += 1) {
+    const offset = r * stride;
+    for (let c = 0; c < count; c += 1) {
+      const next = (c + 1) % count;
+      const index = c === 0 ? 0 : c === 2 || c === count - 2 ? 2 : c === 1 || c === count - 1 ? 1 : 3;
+      const a = offset + c, b = offset + next;
+      quad(faces[index], a, b, a + stride, b + stride);
+      quad(faces[index], b + count, a + count, b + count + stride, a + count + stride);
     }
   }
+  // Connect the inside and outside at both ends. The ring of reveals closes the
+  // solid skin while the opening in its middle is the path people walk through.
+  for (let c = 0; c < count; c += 1) {
+    const next = (c + 1) % count;
+    const end = last * stride;
+    quad(faces[1], next, c, next + count, c + count);
+    quad(faces[1], end + c, end + next, end + c + count, end + next + count);
+  }
+  const geometry = buffer(positions, faces.flat());
+  let start = 0;
+  faces.forEach((batch, i) => {
+    geometry.addGroup(start, batch.length, i);
+    start += batch.length;
+  });
+  return mesh(parent, geometry, finishes, 'Closed gallery enclosure');
 }
 
 export function buildGallery(parent, gallery, settings, style, detail) {
-  structureSection(parent, gallery, settings, style, detail);
-  const connections = group(parent, 'Perimeter arrivals');
-  for (const port of [gallery.start, gallery.end]) {
-    const inward = port.point.clone().addScaledVector(port.normal, -2.15);
-    const side = port.tangent;
-    const curve = cubic(inward.clone().addScaledVector(side, -gallery.width * .34),
-      inward.clone().addScaledVector(side, -gallery.width * .11),
-      port.point.clone().addScaledVector(port.normal, -.67), port.point, 10);
-    deck(connections, curve, (t) => gallery.width * (1 + .26 * smooth(t)), .40, 'path', 'Flared floor landing');
-    beam(connections, port.point.clone().addScaledVector(side, -gallery.width * .53).setY(port.point.y - .27),
-      port.point.clone().addScaledVector(side, gallery.width * .53).setY(port.point.y - .27),
-      .49, 'shade', 'Transfer into shared floor');
+  const points = gallery.points;
+  const last = points.length - 1;
+  const [a, b] = [gallery.start.portal, gallery.end.portal];
+  const backwardA = lateral(points, 0).dot(gallery.start.tangent) < 0;
+  const backwardB = lateral(points, last).dot(gallery.end.tangent) < 0;
+  const roofPanels = style === 'folded' || settings.mode === 'shell' ? 8 : 12;
+  // Both ends share subdivisions at every kink in the two cut façade edges.
+  const breaks = [...portalBreaks(a, backwardA), ...portalBreaks(b, backwardB),
+    ...Array.from({ length: roofPanels + 1 }, (_, i) => i / roofPanels)];
+  const roof = breaks.sort((u, v) => u - v).filter((u, i) => i === 0 || u - breaks[i - 1] > 1e-6);
+  roof[roof.length - 1] = 1;
+
+  const structuralDepth = Math.max(detail?.depth / 100 || 0, gallery.span / 25, .42);
+  const slab = clamp(structuralDepth * .66, .24, .68);
+  function frame(portal, backward, inset, rectangular = false) {
+    const shrink = .13 / galleryOpeningWidth(gallery);
+    const at = (u, h) => portalPoint(portal, backward ? 1 - u : u, h, inset);
+    const left = at(0, 0), right = at(1, 0);
+    const sample = (u, h) => rectangular ? left.clone().lerp(right, u).setY(left.y + h) : at(u, h);
+    return {
+      outer: outline(roof, -slab, .55, portal.head, () => 0).map(([u, h]) => sample(u, h)),
+      inner: outline(roof, 0, .55, portal.head - .16, () => 0).map(([u, h]) => sample(mix(shrink, 1 - shrink, u), h)),
+    };
+  }
+
+  const start = frame(a, backwardA, 0);
+  const end = frame(b, backwardB, 0);
+  const recess = .52;
+  const insideA = frame(a, backwardA, recess, !a.next);
+  const insideB = frame(b, backwardB, recess, !b.next);
+  const mode = settings.mode;
+  const flexible = mode === 'fabric' || mode === 'bubble';
+  const settle = Math.min(gallery.span * .24, galleryOpeningWidth(gallery) * .72 + .45);
+  const rail = group(parent, 'Glazed bridge shell');
+  const rows = [insideA, start];
+  for (let i = 1; i < last; i += 1) {
+    const q = points[i];
+    const side = lateral(points, i);
+    const t = i / last;
+    const sin = Math.sin(Math.PI * t);
+    const width = widthAt(gallery.width, gallery.wrap, t);
+    const head = mix(a.head, b.head, t);
+    const crown = mode === 'rigid' ? .34 : mode === 'shell' ? settings.crown * .23
+      : settings.crown * (.14 + settings.pressure / 100 * .23 * (1 - settings.tension / 180));
+    const innerRise = (u) => (1 - (2 * u - 1) ** 2) * sin * crown;
+    const roofThickness = (u) => .16 + (mode === 'bubble' ? settings.pressure / 320 * sin * Math.sin(Math.PI * u) : 0);
+    const silhouette = (u) => innerRise(u) + sin * ((2 * u - 1) * gallery.wrap * .13
+      - (flexible ? settings.sag / 520 * (1 - settings.tension / 105) : 0));
+    const fromStart = horizontalDistance(q, points[0]);
+    const fromEnd = horizontalDistance(q, points[last]);
+    function section(profile, inset, portalFrame, endFrame) {
+      return profile.map(([u, h], j) => {
+        const shaped = q.clone().addScaledVector(side, (u - .5) * (width - inset * 2)).setY(q.y + h);
+        if (fromStart < settle) shaped.lerp(portalFrame[j].clone().add(q.clone().sub(points[0])), 1 - smooth(fromStart / settle));
+        if (fromEnd < settle) shaped.lerp(endFrame[j].clone().add(q.clone().sub(points[last])), 1 - smooth(fromEnd / settle));
+        return shaped;
+      });
+    }
+    const outer = outline(roof, -slab, .55, head + silhouette(1), (u) => silhouette(u) - silhouette(1));
+    const inner = outline(roof, 0, .55, head + silhouette(1) - roofThickness(1),
+      (u) => silhouette(u) - silhouette(1) + roofThickness(1) - roofThickness(u));
+    // The eave on each wall uses the same point as its adjoining roof edge.
+    rows.push({ outer: section(outer, 0, start.outer, end.outer), inner: section(inner, .13, start.inner, end.inner) });
+  }
+  rows.push(end, insideB);
+  bridgeShell(rail, rows, ['path', 'clay', 'glass', flexible ? 'sail' : 'edge']);
+
+  const spine = group(parent, 'Edge girders');
+  for (const sign of [-1, 1]) {
+    const edge = sign === -1 ? 0 : 1;
+    const glazing = sign === -1 ? rows[0].inner.length - 2 : 3;
+    const sills = rows.slice(1, -1).map(({ outer }) => outer[sign === -1 ? outer.length - 1 : 2]);
+    const ribs = rows.slice(1, -1).map(({ inner }) => inner[glazing]);
+    const girders = rows.slice(1, -1).map(({ outer }, i, body) => {
+      const q = outer[edge];
+      const side = lateral(points, i).multiplyScalar(sign);
+      const load = structuralDepth * (.34 + .63 * Math.sin(Math.PI * i / (body.length - 1)));
+      return [q.clone().addScaledVector(side, -.32).setY(q.y + .05),
+        q.clone().addScaledVector(side, .08).setY(q.y + .08),
+        q.clone().addScaledVector(side, .19).setY(q.y - load * .58),
+        q.clone().addScaledVector(side, -.24).setY(q.y - load)];
+    });
+    solid(spine, girders, 'edge', 'Tapered perimeter spine');
+    for (let i = 3; i < ribs.length - 2; i += 5) {
+      beam(rail, sills[i], ribs[i], .075, 'shade', 'Glazing mullion', 4);
+      if (mode === 'rigid' && i + 5 < ribs.length) beam(spine, sills[i], ribs[i + 5], .14, 'shade', 'Diagonal spine brace');
+    }
+  }
+
+  for (const [portal, profile] of [[a, insideA], [b, insideB]]) {
+    if (portal.next) continue;
+    const door = group(parent, 'Weather door at roof terrace');
+    const [left, right] = profile.inner;
+    const depth = .09;
+    // A closed glazed leaf fits the full rectangular inner opening at the terrace.
+    const bottom = [left, right, right.clone().addScaledVector(portal.normal, -depth),
+      left.clone().addScaledVector(portal.normal, -depth)];
+    solid(door, [bottom, bottom.map((q) => q.clone().setY(q.y + portal.head - .16))], 'glass', 'Glazed terrace door');
+    const head = left.y + portal.head - .16;
+    for (const u of [0, .5, 1]) {
+      const q = left.clone().lerp(right, u);
+      beam(door, q, q.clone().setY(head), .075, 'shade', 'Terrace door frame', 4);
+    }
+    beam(door, left.clone().setY(head), right.clone().setY(head), .075, 'shade', 'Terrace door head', 4);
   }
 }

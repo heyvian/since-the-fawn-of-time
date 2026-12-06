@@ -1,8 +1,9 @@
 import { BufferGeometry, Float32BufferAttribute } from '../vendor/three.js';
 import { courtyardPrograms, towerLinkDefaults } from '../connections.js';
 import { languages } from './precedents.js';
-import { buildGallery, fitGallery } from './bridges.js';
+import { buildGallery, fitGallery, galleryOpeningWidth } from './bridges.js';
 import { area, atHeight, beam, box, buffer, center, clamp, cubic, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, smooth, solid, tau } from './geometry.js';
+import { fitPortal, portalBreaks, portalPoint, portalSpan } from './portals.js';
 import { hull, makeLanding } from './routes.js';
 
 function ringProfile({ width, depth, y, t = 0, p, dx = 0, dz = 0, angle = 0, reverse = 1, lift = 0, scale = 1 }) {
@@ -46,8 +47,11 @@ function entries(ring, key, width, target) {
 }
 
 function facadeBatch(parent, body, doors, solarPanels, p) {
+  const apertures = doors.filter(({ owner }) => owner === body.key);
+  // Keep cladding and glass on a common face where the enclosure joins a cut.
+  const sealed = apertures.some(({ portal }) => portal);
   const shell = group(parent, 'Continuous envelope');
-  const glass = group(parent, 'Recessed glazing');
+  const glass = group(parent, sealed ? 'Flush glazing' : 'Recessed glazing');
   const structure = group(parent, 'Envelope seams and structure');
   const layers = body.rings;
   const count = layers[0].length;
@@ -64,19 +68,37 @@ function facadeBatch(parent, body, doors, solarPanels, p) {
     const t = floor / (layers.length - 1);
     const row = layers[floor];
     const next = layers[floor + 1];
+    const entries = apertures.filter((door) => Math.abs(door.point.y - row[0].y) < .14);
+    const openings = entries.flatMap(({ portal }) => portal ? [portal] : []);
     for (let j = 0; j < count; j += 1) {
       const k = (j + 1) % count;
       const mid = row[j].clone().lerp(row[k], .5);
-      const ends = doors.filter((door) => door.owner === body.key && Math.abs(door.point.y - mid.y) < .14);
-      const cleared = ends.some((door) => horizontalDistance(door.point, mid) < door.width * .65);
+      const cleared = entries.some((door) => !door.portal && horizontalDistance(door.point, mid) < door.width * .65);
       if (cleared) continue;
       const az = j / count;
       const seam = (p.gesture / 100 - .42) * smooth(t) * (body.side ?? 1) * .57;
       const pulse = Math.sin((az + seam) * tau * (p.language === 'porous' ? 3 : 2) - .70);
       const cladding = pulse > (p.language === 'folded' ? .12 : .45 - wraps * mix(.1, .9, p.lobe / 100));
-      const factor = cladding ? 1.008 : .976;
+      const factor = sealed ? 1 : cladding ? 1.008 : .976;
       const quad = [centers[floor].clone().lerp(row[j], factor), centers[floor + 1].clone().lerp(next[j], factor),
         centers[floor + 1].clone().lerp(next[k], factor), centers[floor].clone().lerp(row[k], factor)];
+      const cuts = openings.flatMap((portal) => {
+        const span = portalSpan(portal, j);
+        return span ? [{ span, head: portal.head / body.pitch }] : [];
+      });
+      if (cuts.length) {
+        const [a, b, c, d] = quad;
+        const stops = [...new Set([0, ...cuts.flatMap(({ span }) => span), 1])].sort((x, y) => x - y);
+        for (let i = 1; i < stops.length; i += 1) {
+          const lo = stops[i - 1], hi = stops[i];
+          const mid = (lo + hi) * .5;
+          const head = Math.max(0, ...cuts.filter(({ span }) => mid > span[0] && mid < span[1]).map((cut) => cut.head));
+          const low = a.clone().lerp(d, lo), high = a.clone().lerp(d, hi);
+          const topLow = b.clone().lerp(c, lo), topHigh = b.clone().lerp(c, hi);
+          add([low.lerp(topLow, head), topLow, topHigh, high.lerp(topHigh, head)], cladding ? 0 : 1);
+        }
+        continue;
+      }
       add(quad, cladding ? 0 : 1);
       if (!cladding) {
         const normal = point(-row[k].z + row[j].z, 0, row[k].x - row[j].x).normalize().negate();
@@ -92,8 +114,12 @@ function facadeBatch(parent, body, doors, solarPanels, p) {
     }
   }
   if (faces[0].length) mesh(shell, buffer(surface[0], faces[0]), 'clay', 'Flowing façade panels');
-  if (faces[1].length) mesh(glass, buffer(surface[1], faces[1]), 'glass', 'Glazing recessed behind the skin');
-  for (const port of doors.filter(({ owner }) => owner === body.key)) {
+  if (faces[1].length) mesh(glass, buffer(surface[1], faces[1]), 'glass', sealed ? 'Flush façade glazing' : 'Glazing recessed behind the skin');
+  for (const port of apertures) {
+    if (port.portal) {
+      if (!port.gallery) renderEntryClosure(parent, port.portal);
+      continue;
+    }
     const portal = group(parent, port.gallery ? 'Sky gallery thresholds' : 'Program entrance');
     const corners = [-1, 1].map((sign) => port.point.clone().addScaledVector(port.tangent, sign * port.width * .57));
     const high = Math.min(body.pitch * .88, 3.5);
@@ -102,6 +128,25 @@ function facadeBatch(parent, body, doors, solarPanels, p) {
     }
     beam(portal, corners[0].clone().setY(corners[0].y + high), corners[1].clone().setY(corners[1].y + high),
       .34, 'clay', 'Portal header', 4);
+  }
+}
+
+function renderEntryClosure(parent, portal) {
+  const entrance = group(parent, 'Sealed entrance');
+  const stations = [0, ...portalBreaks(portal), 1];
+  const sections = stations.map((t) => [
+    portalPoint(portal, t, 0), portalPoint(portal, t, portal.head),
+    portalPoint(portal, t, portal.head, .16), portalPoint(portal, t, 0, .16),
+  ]);
+  solid(entrance, sections, 'glass', 'Glazed entrance doors and sidelights');
+  solid(entrance, stations.map((t) => [
+    portalPoint(portal, t, -.18, -.06), portalPoint(portal, t, 0, -.06),
+    portalPoint(portal, t, 0, .65), portalPoint(portal, t, -.18, .65),
+  ]), 'path', 'Flush entrance threshold');
+  const doorHalf = Math.min(.29, 1.1 / portal.width);
+  for (const fraction of [.5 - doorHalf, .5, .5 + doorHalf]) {
+    beam(entrance, portalPoint(portal, fraction, 0, -.014), portalPoint(portal, fraction, portal.head, -.014),
+      .09, 'shade', 'Entrance mullion', 4);
   }
 }
 
@@ -172,13 +217,14 @@ function towerPlan(p, ctx) {
   const levels = Array.from({ length: Math.max(0, short - terraceIndex - 1) }, (_, i) => terraceIndex + 1 + i)
     .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
   function bridge(floor, settings, type) {
-    const gallery = fitGallery(pair[0].rings[floor], pair[1].rings[floor], settings, p.language);
+    const gallery = fitGallery(pair[0].rings[floor], pair[1].rings[floor], settings);
     if (!gallery) return;
     gallery.start.owner = 'west';
     gallery.end.owner = 'east';
-    for (const entry of [gallery.start, gallery.end]) {
-      entry.width = gallery.width * 1.11;
+    for (const [i, entry] of [gallery.start, gallery.end].entries()) {
+      entry.width = galleryOpeningWidth(gallery);
       entry.gallery = true;
+      entry.portal = fitPortal(pair[i], entry, floor, entry.width);
     }
     bridges.push({ gallery, floor, settings, type });
   }
@@ -272,14 +318,31 @@ function renderTower(parent, p, ctx, plan, doors, solarPanels) {
   const root = group(parent, 'Twin towers');
   const all = [...doors, ...plan.bridges.flatMap(({ gallery }) => [gallery.start, gallery.end])];
   for (const body of plan.pair) {
+    for (const door of doors.filter(({ owner, gallery }) => owner === body.key && !gallery)) {
+      const floor = body.rings.findIndex((ring) => Math.abs(door.point.y - ring[0].y) < .14);
+      if (floor >= 0) door.portal = fitPortal(body, door, floor, door.width);
+    }
     const host = group(root, body.title);
     baseToGrade(host, body.rings[0], ctx);
     floors(host, body, p, ctx.detail);
     facadeBatch(host, body, all, solarPanels, p);
     const final = body.rings.at(-1);
     const rim = group(host, 'Roof perimeter');
-    skin(rim, [final, final.map((q, i) => q.clone().setY(q.y + .40 + .12 * Math.sin(i / final.length * tau)))], 'edge', 'Rising roof parapet',
-      { wrap: true, omit: (_, i) => all.some((door) => door.owner === body.key && Math.abs(door.point.y - final[0].y) < .1 && final[i].distanceTo(door.point) < door.width * .63) });
+    const top = final.map((q, i) => q.clone().setY(q.y + .40 + .12 * Math.sin(i / final.length * tau)));
+    const roofDoor = all.find((door) => door.owner === body.key && door.portal && !door.portal.next);
+    if (!roofDoor) skin(rim, [final, top], 'edge', 'Rising roof parapet', { wrap: true });
+    else {
+      for (let j = 0; j < final.length; j += 1) {
+        const k = (j + 1) % final.length;
+        const cut = portalSpan(roofDoor.portal, j);
+        const bands = cut ? [[0, cut[0]], [cut[1], 1]] : [[0, 1]];
+        for (const band of bands) {
+          if (band[1] - band[0] < 1e-6) continue;
+          skin(rim, [band.map((f) => final[j].clone().lerp(final[k], f)),
+            band.map((f) => top[j].clone().lerp(top[k], f))], 'edge', 'Rising roof parapet');
+        }
+      }
+    }
   }
   const spans = group(parent, 'Curved inter-tower connections');
   let index = 0;
@@ -447,13 +510,14 @@ function venuePlan(p, ctx) {
   const level = 2;
   const galleryStyle = { mode: 'shell', perimeter: mix(47, 96, p.gesture / 100), sweep: p.gesture * .70, width: 3.2 + p.overlook * .043,
     crown: 3.5, pressure: 27, tension: 61, sag: 20 };
-  const gallery = fitGallery(pair[0].rings[level], pair[1].rings[level], galleryStyle, p.language);
+  const gallery = fitGallery(pair[0].rings[level], pair[1].rings[level], galleryStyle);
   if (gallery) {
     gallery.start.owner = 'culture';
     gallery.end.owner = 'casino';
-    for (const port of [gallery.start, gallery.end]) {
+    for (const [i, port] of [gallery.start, gallery.end].entries()) {
       port.gallery = true;
-      port.width = gallery.width * 1.08;
+      port.width = galleryOpeningWidth(gallery);
+      port.portal = fitPortal(pair[i], port, level, port.width);
     }
   }
   const street = center(pair[0].rings[0]).lerp(center(pair[1].rings[0]), .50).setY(ground);

@@ -27,9 +27,12 @@ export function group(parent, name) {
 }
 
 export function mesh(parent, geometry, finish, name) {
-  const object = new T.Mesh(geometry, materials[finish] ?? materials.clay);
+  const materialFor = (key) => materials[key] ?? materials.clay;
+  const multiple = Array.isArray(finish);
+  const object = new T.Mesh(geometry, multiple ? finish.map(materialFor) : materialFor(finish));
   object.name = name;
-  object.userData.finish = finish;
+  object.userData.finish = multiple ? finish[0] : finish;
+  if (multiple) object.userData.finishes = finish;
   object.castShadow = true;
   object.receiveShadow = true;
   parent.add(object);
