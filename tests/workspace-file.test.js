@@ -24,6 +24,7 @@ function example() {
   tower.iterations[1].climate.wind = 80;
   tower.iterations[1].connections.sky.mode = 'fabric';
   tower.iterations[1].build.crossings.low = 'tunnel';
+  Object.assign(tower.iterations[1].params, { claddingPanelSize: 120, glazingPanelSize: 360 });
   const state = { conceptId: tower.id, concepts: [tower, imported], models: [{ id: 'shape', name: 'Object.obj', extension: 'obj' }],
     mode: 'build', linked: false, compare: true };
   return { state, files: new Map([['plan', new Blob([new Uint8Array([4, 9, 8])])], ['shape', new Blob(['v 0 0 0'])]]) };
@@ -51,6 +52,21 @@ test('a workspace file preserves every iteration setting and reference byte', as
   assert.ok(imported.workspace.concepts[1].iterations.every(({ modelId }) => modelId === importedModelId));
   assert.ok(imported.files.some(([id]) => id === importedModelId));
   assert.equal(imported.workspace.concepts[0].iterations[1].form.rotation, -35);
+  const { claddingPanelSize, glazingPanelSize } = imported.workspace.concepts[0].iterations[1].params;
+  assert.deepEqual([claddingPanelSize, glazingPanelSize], [120, 360]);
+});
+
+test('earlier workspaces use the shared panel width for both materials', async () => {
+  const { state, files } = example();
+  const prior = state.concepts[0].iterations[0].params;
+  delete prior.claddingPanelSize;
+  delete prior.glazingPanelSize;
+  prior.fieldScale = 75;
+  const file = await makeWorkspaceFile(state, (id) => files.get(id));
+  let nextId = 0;
+  const { workspace } = copyWorkspace(await readWorkspaceFile(file), () => `new${++nextId}`);
+  const { claddingPanelSize, glazingPanelSize } = workspace.concepts[0].iterations[0].params;
+  assert.deepEqual([claddingPanelSize, glazingPanelSize], [154, 154]);
 });
 
 test('unrelated files, incomplete attachments and invalid settings are rejected', async () => {

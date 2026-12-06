@@ -1,5 +1,5 @@
 import { Box3, Group, Raycaster, Vector3 } from '../vendor/three.js';
-import { beadsFor, courtyardUse } from '../connections.js';
+import { beadsFor, courtyardUse, panelSizesFor } from '../connections.js';
 import { buildDefaults } from '../build-study.js';
 import { researchDefaults } from '../research.js';
 import { shellFor } from '../shell-study.js';
@@ -7,9 +7,10 @@ import { presets, formDetails, importedDefaults } from './catalog.js';
 import { environmentFor, renderEnvironment } from './environment.js';
 import { prepareForm, renderForm } from './forms.js';
 import { networkWalks, renderOccupants } from './occupants.js';
-import { clamp, group, horizontalDistance, lateral, point } from './geometry.js';
+import { area, clamp, group, horizontalDistance, lateral, point } from './geometry.js';
 import { createSite, fitForm, layoutNetwork, renderContext, renderGround, renderNetwork } from './site.js';
 import { hull, makeLanding, routeMetrics } from './routes.js';
+import { fitTowerCourtyard } from './tower-public.js';
 
 function importedPlan(model, p, ctx) {
   const form = new Group();
@@ -68,7 +69,7 @@ export function generate(iteration, imported, detailing) {
   const research = { ...researchDefaults, ...iteration.research };
   const params = {
     ...values,
-    ...(type === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}),
+    ...(type === 'tower' ? { ...panelSizesFor(iteration.params), beadsPerFloor: beadsFor(iteration.params) } : {}),
     fluidity: clamp(values.fluidity + (research.flow - 40) * .4, 0, 100),
     aperture: clamp((values.aperture ?? 48) + (research.threshold - 40) * .53, 0, 100),
     overlook: clamp((values.overlook ?? 62) + (research.encounter - 35) * .48, 0, 100),
@@ -113,6 +114,7 @@ export function generate(iteration, imported, detailing) {
     ctx.params = requestedLean ? { ...resolved.params, towerLean: requestedLean } : resolved.params;
     if (requestedLean) plan = prepareForm(type, ctx.params, ctx);
   }
+  if (type === 'tower') fitTowerCourtyard(plan, ctx);
   ctx.obstacles = plan.obstacles;
   ctx.courtPoint = plan.court;
   const routes = layoutNetwork(type, request, ctx, plan);
@@ -130,7 +132,9 @@ export function generate(iteration, imported, detailing) {
   root.userData.parcelFit = fit;
   root.userData.towerFit = plan.pair && type === 'tower' ? {
     pitch: plan.pitch, podiumLevels: plan.terraceIndex, floors: plan.pair.map((body) => body.rings.length - 1),
-    lean: plan.lean, podiumOpenings: plan.podium.map(({ level, cut }) => ({ level, sectors: cut?.length ?? 0 })),
+    lean: plan.lean, podiumOpenings: plan.podium.map(({ level, cut, outer, inner }) => ({
+      level, sectors: cut?.length ?? 0, atriumArea: area(inner), terraceArea: area(outer) - area(inner),
+    })),
     bridgeLayout: request.connections?.sky?.layout ?? 'parallel',
     adaptableBays: form.userData.adaptableBays,
     roofs: plan.pair.map(({ roof }) => roof),

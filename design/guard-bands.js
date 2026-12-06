@@ -1,11 +1,13 @@
 import { beam, buffer, group, horizontalDistance, mesh, point } from './geometry.js';
-import { addCellField, faceWave } from './envelope.js';
+import { addCellField, faceWave, panelSpan } from './envelope.js';
 
 export function guardBand(parent, samples, p, complete) {
   if (samples.length < 2) return;
   const host = group(parent, 'Façade-pattern guard');
-  const finish = p.claddingField && p.claddingField !== 'grid' ? p.claddingField
+  const fromCladding = p.claddingField && p.claddingField !== 'grid';
+  const finish = fromCladding ? p.claddingField
     : p.glazingField && p.glazingField !== 'grid' ? p.glazingField : p.language === 'folded' ? 'warped' : 'voronoi';
+  const glazingPanelSize = panelSpan({ fieldScale: 47, ...p }, fromCladding) * 100;
   const positions = [[], []], faces = [[], []];
   const top = samples.map((q, i) => q.clone().setY(q.y + 1.08 + faceWave(p, i / samples.length, q.y / 30, finish) * .16));
   const add = (shape, type) => {
@@ -22,7 +24,7 @@ export function guardBand(parent, samples, p, complete) {
     const belowA = top[i].clone().setY(top[i].y - .058), belowB = top[j].clone().setY(top[j].y - .058);
     add([a, sillA, sillB, b], 0);
     addCellField([sillA, belowA, belowB, sillB], outward, finish,
-      { fieldScale: p.fieldScale ?? 47, glazingStyle: 'full' }, i, false, add, () => true, .005);
+      { glazingPanelSize, glazingStyle: 'full' }, i, false, add, () => true, .005);
     beam(host, top[i], top[j], .076, 'edge', 'Rolled guard cap', 6);
   }
   for (let i = 0; i < 2; i += 1) {

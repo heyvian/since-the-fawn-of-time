@@ -1,7 +1,7 @@
 import { maxReferenceBytes } from './assets.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
-import { beadsFor, bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses, printScopes,
+import { beadsFor, bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, panelSizeLimits, panelSizesFor, printCourses, printScopes,
   reliefPatterns, roofUses, routeDefaults, routeForms, routeLandings, routePatterns, routeStudyDefaults,
   routeUses, sites, tiers, towerLinkDefaults, towerPrograms, towerStudyDefaults } from './connections.js';
 import { critique, formDetails, grounding, importedDefaults } from './design/catalog.js';
@@ -72,7 +72,8 @@ function iterationIsValid(iteration, building, defaults, models) {
 
   const { params, climate, research, form, view, routes, connections, courtyard, build, materialStudies } = iteration;
   const newParams = building.preset === 'imported' ? params
-    : { ...shellDefaults, ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...params };
+    : { ...shellDefaults, ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...params,
+      ...(building.preset === 'tower' ? panelSizesFor(params) : {}) };
   const nextForm = { palette: 'maya', ...form };
   if (!settingsMatch(newParams, defaults.params) || !settingsMatch(climate, defaults.climate)
     || !settingsMatch(research, defaults.research) || !settingsMatch(nextForm, defaults.form)
@@ -101,6 +102,7 @@ function iterationIsValid(iteration, building, defaults, models) {
 
   if (building.preset === 'tower' && (!number(params.towerPitch, 20, 60) || !number(params.rooms, 1, 20)
     || !number(newParams.towerLean, -12, 12) || !number(newParams.podiumCut, 0, 65) || !number(newParams.cutBearing, -180, 180)
+    || !number(newParams.atriumOpening, 0, 100) || !number(newParams.atriumSpread, 0, 100)
     || !number(newParams.claddingRelief, -60, 60) || !number(newParams.windowRelief, -60, 60)
     || !choice(newParams.claddingPattern, reliefPatterns) || !choice(newParams.windowPattern, reliefPatterns)
     || !choice(newParams.glazingStyle, glazingStyles) || !choice(newParams.roofUse, roofUses)
@@ -110,7 +112,9 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !number(newParams.towerPlacement, -180, 180) || !number(newParams.towerSpacing, 0, 100)
     || !number(newParams.roofGrowth, 0, 100) || !number(newParams.roofRise, 0, 100)
     || !choice(newParams.claddingField, facadeFields) || !choice(newParams.glazingField, facadeFields)
-    || !number(newParams.fieldScale, 0, 100) || !number(newParams.printAmount, 0, 100) || !choice(newParams.printCourse, printCourses)
+    || !number(newParams.claddingPanelSize, panelSizeLimits.min, panelSizeLimits.max)
+    || !number(newParams.glazingPanelSize, panelSizeLimits.min, panelSizeLimits.max)
+    || !number(newParams.printAmount, 0, 100) || !choice(newParams.printCourse, printCourses)
     || !choice(newParams.printScope, printScopes)
     || !(beadsFor(params) === .5 || Number.isInteger(beadsFor(params)) && number(beadsFor(params), 1, 10))
     || !number(newParams.seamRotation, -180, 180) || !number(newParams.seamStagger, 0, 100)
@@ -215,7 +219,7 @@ export function copyWorkspace({ workspace, files }, newId) {
       ...iteration, id: newId(), modelId: referenceId(iteration.modelId),
       ...(building.preset !== 'imported' ? { params: { ...shellDefaults,
         ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...iteration.params,
-        ...(building.preset === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}) } } : {}),
+        ...(building.preset === 'tower' ? { ...panelSizesFor(iteration.params), beadsPerFloor: beadsFor(iteration.params) } : {}) } } : {}),
       form: { palette: 'maya', ...iteration.form },
       routes: Object.fromEntries(Object.entries(iteration.routes).map(([tier, route]) => [tier, { ...routeStudyDefaults, ...route }])),
       ...(building.preset === 'tower' ? {

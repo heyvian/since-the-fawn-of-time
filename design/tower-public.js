@@ -129,6 +129,7 @@ export function podiumOpening(podium, params, ctx, doors, blades) {
 }
 
 function roundedPlan(width, depth, radius) {
+  radius = Math.min(radius, width / 2, depth / 2);
   return Array.from({ length: 32 }, (_, i) => {
     const a = i / 32 * tau;
     const dx = Math.cos(a), dz = Math.sin(a);
@@ -137,42 +138,91 @@ function roundedPlan(width, depth, radius) {
   });
 }
 
-export function courtyardPlan(p, ctx, blades, court) {
+function courtPoint(center, angle, x, z, height = 0) {
+  const cosine = Math.cos(angle), sine = Math.sin(angle);
+  return point(center.x + x * cosine - z * sine, center.y + height, center.z + x * sine + z * cosine);
+}
+
+function separated(a, b) {
+  return [a, b].some((polygon) => polygon.some((q, i) => {
+    const next = polygon[(i + 1) % polygon.length];
+    const normal = point(next.z - q.z, 0, q.x - next.x).normalize();
+    const u = a.map((q) => q.dot(normal)), v = b.map((q) => q.dot(normal));
+    return Math.max(...u) + .23 <= Math.min(...v) || Math.max(...v) + .23 <= Math.min(...u);
+  }));
+}
+
+function courtyardPlan(ctx, blades) {
+  const p = ctx.params;
   const use = ctx.seasonalMode;
   const water = use === 'pool' || use === 'rink';
   const obstacles = blades.map(({ rings }) => hull(rings[0]));
-  const area = ctx.iteration.courtyard.area / 68;
-  const requested = { width: Math.max(3.5, p.width * .26 * Math.sqrt(area)),
-    depth: Math.max(4.5, p.depth * .64 * Math.sqrt(area)) };
-  const fits = [[1, 1], [.94, .86], [.84, 1], [.86, .74], [.71, .68], [.60, .55], [.47, .45], [.40, .35], [.32, .25]];
-  for (const x of [0, -.055, .055]) {
-    for (const [wide, long] of fits) {
-      const width = Math.max(2.35, requested.width * wide), depth = Math.max(2.65, requested.depth * long);
-      const yard = { x: x * p.width, z: .026 * ctx.dimensions[1], width, depth, use };
-      const margin = water ? .79 : .45;
-      const ring = roundedPlan(width + margin * 2, depth + margin * 2, water ? .90 : 1.07)
-        .map(([a, b]) => ctx.pose(point(a + yard.x, court.y, b + yard.z)));
-      if (ring.some((q) => !ctx.groundAllowance(q) || obstacles.some((polygon) => inside(q, polygon, -.15)))) continue;
-      const grade = Math.max(...ring.map((q) => ctx.groundAt(q.x, q.z)));
-      const center = ctx.pose(point(yard.x, grade + .30, yard.z));
-      return { ...yard, ring, y: center.y, center, water,
-        obstacle: water ? { key: 'seasonal basin', polygon: hull(ring), from: grade - .15, to: center.y + 1.18 } : null };
+  const axis = center(blades[1].rings[0]).sub(center(blades[0].rings[0]));
+  const angles = [Math.atan2(axis.z, axis.x), ctx.a];
+  const scale = Math.sqrt(ctx.iteration.courtyard.area / 68);
+  const requestedWidth = Math.max(3.5, p.width * .26 * scale);
+  const requestedDepth = Math.max(4.5, p.depth * .64 * scale);
+  const fractions = [1, .87, .74, .61, .48, .35, .22, 0];
+  const sizes = fractions.flatMap((w) => fractions.map((d) => [mix(2.35, requestedWidth, w), mix(2.65, requestedDepth, d)]))
+    .sort(([aw, ad], [bw, bd]) => bw * bd - aw * ad);
+  const offsets = [0, -1, 1].flatMap((x) => [0, -1, 1].map((z) => [x, z]))
+    .sort(([ax, az], [bx, bz]) => Math.hypot(ax, az) - Math.hypot(bx, bz));
+  const margin = water ? .79 : .45;
+  for (const [width, depth] of sizes) {
+    const apron = roundedPlan(width + margin * 2, depth + margin * 2, water ? .90 : 1.07);
+    for (const [x, z] of offsets) {
+      for (const angle of angles) {
+        const origin = courtPoint(ctx.pointAt, angle, x * Math.min(3.5, p.width * .09), z * Math.min(4.5, p.depth * .11));
+        const ring = apron.map(([a, b]) => courtPoint(origin, angle, a, b));
+        if (ring.some((q, i) => !ctx.groundAllowance(q, .25)
+          || !ctx.groundAllowance(q.clone().lerp(ring[(i + 1) % ring.length], .5), .25))) continue;
+        if (obstacles.some((polygon) => !separated(ring, polygon))) continue;
+        const grade = Math.max(ctx.groundAt(origin.x, origin.z), ...ring.map((q) => ctx.groundAt(q.x, q.z)));
+        origin.y = grade + .30;
+        return { width, depth, use, angle, ring, y: origin.y, center: origin, water,
+          obstacle: water ? { key: 'seasonal basin', polygon: hull(ring), from: grade - .15, to: origin.y + 1.18 } : null };
+      }
     }
   }
   return null;
 }
 
+export function fitTowerCourtyard(plan, ctx) {
+  const { atriumOpening, atriumSpread, aperture } = ctx.params;
+  const { podium, pair } = plan;
+  const widths = podium[0].outer.map((_, i) => Math.max(.25,
+    Math.min(...podium.map(({ outer }) => horizontalDistance(outer[i], ctx.pointAt))) - 2.75));
+  const base = mix(.50, .87, atriumOpening / 100) + (aperture - 48) * .001;
+  const upper = mix(base, 1, atriumSpread / 100);
+  for (const [i, deck] of podium.entries()) {
+    const opening = mix(base, upper, i / Math.max(1, podium.length - 1));
+    deck.inner = deck.outer.map((q, j) => {
+      const ray = q.clone().sub(ctx.pointAt).setY(0).normalize();
+      return ctx.pointAt.clone().addScaledVector(ray, widths[j] * opening).setY(q.y);
+    });
+  }
+  plan.basin = courtyardPlan(ctx, pair);
+  if (!plan.basin?.obstacle) return;
+  const { center, angle, width, depth, obstacle } = plan.basin;
+  plan.obstacles.push(obstacle);
+  const landing = [[width / 2 + 2.55, 0], [-width / 2 - 2.55, 0], [0, depth / 2 + 2.55], [0, -depth / 2 - 2.55]]
+    .map(([x, z]) => courtPoint(center, angle, x, z).setY(plan.court.y))
+    .find((q) => ctx.groundAllowance(q, .75) && plan.obstacles.every(({ polygon, from, to }) =>
+      q.y < from || q.y > to || !inside(q, polygon, -.80)));
+  if (landing) plan.court = landing;
+}
+
 export function renderCourtyard(parent, study, ctx) {
   if (!study) return;
-  const { x, z, width, depth, y, ring, use, water } = study;
-  const local = (a, b, height) => ctx.pose(point(x + a, y + height, z + b));
+  const { center, angle, width, depth, y, ring, use, water } = study;
+  const local = (a, b, height) => courtPoint(center, angle, a, b, height);
   const basin = roundedPlan(width, depth, water ? .65 : .98).map(([a, b]) => local(a, b, water ? -.09 : 0));
   const host = group(parent, courtyardPrograms[use]);
   if (!water) {
     solid(host, [atHeight(ring, y - .23), atHeight(ring, y)], use === 'garden' ? 'green' : 'path', 'Court surface');
     if (use === 'maze') {
       const passages = ctx.routes.flatMap((route) => [route, route.branch].filter(Boolean));
-      const gates = districtRoutes.tower.map(({ bearing }) => (bearing * Math.PI / 180 + ctx.a) % tau);
+      const gates = districtRoutes.tower.map(({ bearing }) => (bearing * Math.PI / 180 - angle) % tau);
       const rows = width > 6.6 && depth > 9 ? [.93, .63, .35] : [.90, .46];
       for (const [level, factor] of rows.entries()) {
         const hedge = group(host, `Maze loop ${level + 1}`);
@@ -205,7 +255,7 @@ export function renderCourtyard(parent, study, ctx) {
     }
     const ladder = local(width * .44, -depth * .23, .03);
     for (const side of [-1, 1]) {
-      const bot = ladder.clone().addScaledVector(ctx.pose(point(0, 0, 1)).sub(ctx.pointAt).setY(0), side * .25);
+      const bot = courtPoint(ladder, angle, 0, side * .25);
       beam(host, bot.clone().setY(y + .02), bot.clone().setY(y + .82), .066, 'shade', 'Pool ladder rail', 6);
     }
     const z0 = -depth * .23;
@@ -231,7 +281,7 @@ export function renderCourtyard(parent, study, ctx) {
     for (const along of [-.28, .24]) {
       const q = local(side * (width * .50 + .49), depth * along, .24);
       const seat = box(seating, q, .44, .48, Math.min(1.65, depth * .22), 'patina', pool ? 'Poolside bench' : 'Skate bench');
-      seat.rotation.y = -ctx.a;
+      seat.rotation.y = -angle;
     }
   }
 }

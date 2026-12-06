@@ -1,5 +1,5 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { beadOptions, beadsFor, crownForms, facadeFields, glazingStyles, networkPalettes, printScopes, reliefPatterns, roofUses, sites } from './connections.js';
+import { beadOptions, beadsFor, crownForms, facadeFields, glazingStyles, networkPalettes, panelSizeLimits, panelSizesFor, printScopes, reliefPatterns, roofUses, sites } from './connections.js';
 import { climateAt, climateControls, climateSource, months } from './climate.js';
 import { researchPrinciples } from './research.js';
 import { shellProfiles, shellSliders } from './shell-study.js';
@@ -83,7 +83,7 @@ function loadState() {
             const build = buildDefaults();
             iteration.build = { ...build, ...iteration.build, crossings: { ...build.crossings, ...iteration.build?.crossings } };
             iteration.params = { ...defaults.params, ...iteration.params,
-              ...(preset === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}) };
+              ...(preset === 'tower' ? { ...panelSizesFor(iteration.params), beadsPerFloor: beadsFor(iteration.params) } : {}) };
             iteration.climate = { ...defaults.climate, ...iteration.climate };
             iteration.research = { ...defaults.research, ...iteration.research };
             iteration.form = { ...defaults.form, ...iteration.form };
@@ -400,6 +400,7 @@ function renderEnvelope(iteration, changed) {
   const choose = (key, label, choices) =>
     selectField(`envelope-${key}`, label, choices, p[key], (value) => { p[key] = value; changed(true); });
   const tune = (spec) => sliderRow('envelope', spec, p, () => changed(false));
+  const { min, max } = panelSizeLimits;
   inspectorSection(host, 'Crown and roof terrace', [
     choose('crownForm', 'Façade continuation', crownForms),
     choose('roofUse', 'Roof use', roofUses),
@@ -409,12 +410,13 @@ function renderEnvelope(iteration, changed) {
   ], true);
   inspectorSection(host, 'Cladding', [
     choose('claddingField', 'Cladding cells', facadeFields),
+    tune(['claddingPanelSize', 'Cladding target panel width', min, max, 'cm']),
     tune(['claddingRelief', 'Cladding bevel · recess ↔ emboss', -60, 60, 'cm']),
     choose('claddingPattern', 'Cladding relief distribution', reliefPatterns),
-    tune(['fieldScale', 'Panel size · large to small', 0, 100, '%']),
   ], true);
   inspectorSection(host, 'Glazing', [
     choose('glazingField', 'Glazing cells', facadeFields),
+    tune(['glazingPanelSize', 'Glazing target panel width', min, max, 'cm']),
     choose('glazingStyle', 'Glazing and frames', glazingStyles),
     tune(['windowRelief', 'Glazing setback · recess ↔ project', -60, 60, 'cm']),
     choose('windowPattern', 'Glazing relief distribution', reliefPatterns),

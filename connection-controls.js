@@ -95,6 +95,8 @@ export function renderConnectionControls(iteration, slider, changed) {
         changed(true);
       }),
       slider('courtyard', ['area', 'Activity area', 25, 100, '%'], programme, () => changed(false)),
+      slider('courtyard', ['atriumOpening', 'Atrium opening at the lowest terrace', 0, 100, '%'], iteration.params, () => changed(false)),
+      slider('courtyard', ['atriumSpread', 'Widen the opening on upper terraces', 0, 100, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['podiumCut', 'Open the podium wrap', 0, 65, '%'], iteration.params, () => changed(false)),
       slider('courtyard', ['cutBearing', 'Opening direction', -180, 180, '°'], iteration.params, () => changed(false)),
     );

@@ -212,7 +212,7 @@ export function buildGallery(parent, gallery, settings, shell, detail, facade, a
     });
     solid(spine, girders, 'edge', 'Tapered perimeter spine');
     for (let i = 3; i < ribs.length - 2; i += 5) {
-      beam(rail, sills[i], ribs[i], .075, 'shade', 'Glazing mullion', 4);
+      if (!facade) beam(rail, sills[i], ribs[i], .075, 'shade', 'Glazing mullion', 4);
       if (mode === 'rigid' && i + 5 < ribs.length) beam(spine, sills[i], ribs[i + 5], .14, 'shade', 'Diagonal spine brace');
     }
   }
@@ -239,7 +239,6 @@ function detailsHeight(height) { return (height % 36) / 36; }
 
 function wrapBridgeFacade(parent, rows, points, facade, allowance) {
   const { glazingField, claddingField, printAmount } = facade;
-  if (glazingField === 'grid' && claddingField === 'grid' && !printAmount) return;
   const envelope = group(parent, 'Gallery cladding continued from the tower');
   const positions = [[], []], faces = [[], []];
   const add = (vertices, type) => {
@@ -248,29 +247,53 @@ function wrapBridgeFacade(parent, rows, points, facade, allowance) {
     for (let i = 1; i < vertices.length - 1; i += 1) faces[type].push(offset, offset + i, offset + i + 1);
   };
   const span = points.length;
-  const portalKeepout = 4;
+  const portalKeepout = 2;
+  const end = span - portalKeepout - 1;
   const strips = [[1, 2, 3, 1], [-1, -1, -2, 0]];
   for (const [sign, sill, head, foot] of strips) {
     const side = (i) => lateral(points, i).multiplyScalar(sign);
-    const line = (i, index) => rows[i + 1].outer.at(index).clone().addScaledVector(side(i), .046);
-    const target = Math.min(panelSpan(facade) * .96, 2.85);
-    const end = span - portalKeepout - 1;
-    for (let i = portalKeepout; i < end;) {
-      let j = i + 1;
-      while (j < end && horizontalDistance(points[i], points[j]) < target * .89) j += 1;
-      if (j < end && horizontalDistance(points[j], points[end]) < target * .42) j = end;
-      const glazing = [line(i, sill), line(i, head), line(j, head), line(j, sill)];
-      const apron = [line(i, foot), line(i, sill), line(j, sill), line(j, foot)];
-      for (const [quad, field, cladding, relief] of [[glazing, glazingField, false, facade.windowRelief],
-        [apron, claddingField, true, facade.claddingRelief]]) {
-        const profile = printApplies(facade, cladding) ? beadSurface(quad, side(i), { ...facade, printAmount: printAmount * .44 }, {
+    const line = (i, index, offset = .046) => rows[i + 1].outer.at(index).clone().addScaledVector(side(i), offset);
+    for (const [cladding, lower, upper, field, relief] of [[false, sill, head, glazingField, facade.windowRelief],
+      [true, foot, sill, claddingField, facade.claddingRelief]]) {
+      const target = panelSpan(facade, cladding);
+      const printed = printApplies(facade, cladding);
+      const flatGrid = field === 'grid' && !printed;
+      const stop = flatGrid ? span - 1 : end;
+      for (let i = flatGrid ? 0 : portalKeepout; i < stop;) {
+        let j = i + 1;
+        while (j < stop && horizontalDistance(points[i], points[j]) < target * .89) j += 1;
+        if (j < stop && horizontalDistance(points[j], points[stop]) < target * .42) j = stop;
+        if (flatGrid) {
+          if (j < stop) beam(envelope, line(j, lower, .012), line(j, upper, .012), cladding ? .038 : .075,
+            cladding ? 'edge' : 'shade', cladding ? 'Gallery cladding joint' : 'Gallery glazing mullion', 4);
+          i = j;
+          continue;
+        }
+        const offset = .064;
+        const quad = [line(i, lower, offset), line(i, upper, offset), line(j, upper, offset), line(j, lower, offset)];
+        const station = (u) => Math.min(j - 1, Math.floor(mix(i, j, u)));
+        const normalAt = (u) => {
+          const k = station(u);
+          return side(k).lerp(side(k + 1), mix(i, j, u) - k).normalize();
+        };
+        const sectionAt = (u, v) => {
+          const k = station(u);
+          const before = line(k, lower, offset).lerp(line(k, upper, offset), v);
+          const after = line(k + 1, lower, offset).lerp(line(k + 1, upper, offset), v);
+          return before.lerp(after, mix(i, j, u) - k);
+        };
+        const profile = beadSurface(quad, side(i), { ...facade, printAmount: printed ? printAmount * .44 : 0 }, {
+          sectionAt, normalAt, breaks: Array.from({ length: j - i - 1 }, (_, k) => (k + 1) / (j - i)),
           floor: 0, column: i, count: span, columns: j - i, fade: (u) => smooth(clamp(Math.min(i + (j - i) * u - portalKeepout,
             end - i - (j - i) * u) / 4, 0, 1)),
-        }, allowance) : undefined;
+        }, allowance);
         if (field !== 'grid') addCellField(quad, side(i), field, facade, i, cladding, add, allowance, Math.max(0, relief) / 310, profile);
-        else if (profile) beadPanel(profile, cladding, !cladding && facade.glazingStyle === 'framed', 0, add);
+        else {
+          const joint = cladding ? 0 : Math.min(.05, .02 / horizontalDistance(quad[0], quad[3]));
+          beadPanel(profile, cladding, !cladding && facade.glazingStyle === 'framed', cladding ? .025 : 0, add, joint);
+        }
+        i = j;
       }
-      i = j;
     }
   }
   for (const i of [0, 1]) {

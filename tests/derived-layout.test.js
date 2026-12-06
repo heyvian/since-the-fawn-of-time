@@ -365,6 +365,54 @@ test('physical façade sizing merges tiny panes and the print study supports up 
   assert.ok(elements(10) > elements(1) * 4);
 });
 
+test('grid cladding and glazing size independently across both towers and the galleries', () => {
+  const source = iteration('tower');
+  const parts = (claddingPanelSize, glazingPanelSize) => {
+    const model = buildModel({ ...source, params: { ...source.params, claddingPanelSize, glazingPanelSize } });
+    const tower = model.getObjectByName('West blade tower');
+    const gallery = model.getObjectByName('Curved inter-tower connections');
+    const measures = ['Flowing façade panels', 'Flush façade glazing']
+      .map((name) => tower.getObjectByName(name).geometry.attributes.position.count);
+    measures.push(...['Gallery cladding joint', 'Gallery glazing mullion'].map((name) => {
+      let count = 0;
+      gallery.traverse((item) => { if (item.name === name) count += 1; });
+      return count;
+    }));
+    disposeModel(model);
+    return measures;
+  };
+  const baseline = parts(430, 430);
+  const smallClay = parts(62, 430);
+  const smallGlass = parts(430, 62);
+  for (const i of [0, 2]) {
+    assert.ok(smallClay[i] > baseline[i]);
+    assert.equal(smallGlass[i], baseline[i]);
+  }
+  for (const i of [1, 3]) {
+    assert.ok(smallGlass[i] > baseline[i]);
+    assert.equal(smallClay[i], baseline[i]);
+  }
+});
+
+test('a rotated pair fits the activity between the towers and opens the atrium upward', () => {
+  const source = iteration('tower');
+  Object.assign(source.params, { width: 119, depth: 86, towerPlacement: 73, towerSpacing: 95, podiumLevels: 4,
+    towerLean: 10, fluidity: 11 });
+  source.courtyard = { use: 'pool', area: 68 };
+  const model = buildModel(source);
+  const { courtyard } = model.userData.sitePlan;
+  assert.ok(courtyard.width * courtyard.depth > 20);
+  assert.ok(model.getObjectByName('Swimming water'));
+  const { podiumOpenings } = model.userData.towerFit;
+  assert.equal(podiumOpenings.length, 4);
+  for (const [i, level] of podiumOpenings.entries()) {
+    if (!i) continue;
+    assert.ok(level.atriumArea > podiumOpenings[i - 1].atriumArea);
+    assert.ok(level.terraceArea < podiumOpenings[i - 1].terraceArea);
+  }
+  disposeModel(model);
+});
+
 test('a tower can bead cladding and full-height glazing independently', () => {
   const source = iteration('tower');
   const params = { ...source.params, glazingStyle: 'full', glazingField: 'grid', claddingField: 'grid', beadsPerFloor: 1 };
