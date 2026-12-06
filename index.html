@@ -27,7 +27,8 @@
       </a>
       <div class="header-actions">
         <span class="save-status"><span></span><span id="save-status">Saved on this device</span></span>
-        <button class="button button-outline" id="open-import" type="button"><span data-icon="upload"></span> Import reference</button>
+        <button class="button button-outline" id="open-workspace" type="button" aria-haspopup="dialog"><span data-icon="layers"></span> Workspace file</button>
+        <button class="button button-outline" id="open-import" type="button" aria-label="Import reference" title="Import reference"><span data-icon="upload"></span><span class="import-label">Import reference</span></button>
       </div>
     </header>
 
@@ -189,6 +190,19 @@
         <p class="inspector-help" id="concept-site" hidden></p>
         <div class="dialog-actions"><button class="button button-primary" type="submit" id="concept-submit">Create building</button></div>
       </form>
+    </dialog>
+    <dialog id="workspace-dialog" aria-labelledby="workspace-title">
+      <div class="dialog-header">
+        <h2 id="workspace-title">Share a workspace</h2>
+        <button class="icon-button" type="button" data-close="workspace-dialog" aria-label="Close"><span data-icon="x"></span></button>
+      </div>
+      <p>Download every building, iteration, setting, sketch and model in one .fawn file. Open it in Fawn of Time on another computer to add editable copies.</p>
+      <div class="dialog-actions">
+        <button class="button button-outline" type="button" id="import-workspace"><span data-icon="upload"></span> Open workspace file</button>
+        <button class="button button-primary" type="button" id="export-workspace"><span data-icon="download"></span> Download workspace</button>
+      </div>
+      <input id="workspace-input" type="file" accept=".fawn" hidden>
+      <p id="workspace-feedback" role="status"></p>
     </dialog>
     <dialog id="import-dialog" aria-labelledby="import-title">
       <div class="dialog-header">

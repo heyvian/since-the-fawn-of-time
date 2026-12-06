@@ -1,7 +1,7 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { routeDefaults, sites, towerLinkDefaults } from './connections.js';
-import { climateAt, climateControls, climateDefaults, climateSource, months } from './climate.js';
-import { researchDefaults, researchPrinciples } from './research.js';
+import { sites } from './connections.js';
+import { climateAt, climateControls, climateSource, months } from './climate.js';
+import { researchPrinciples } from './research.js';
 import { openStudyDrawings } from './study-drawings.js';
 import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog } from './materials.js';
 import { renderMaterialControls } from './material-controls.js';
@@ -12,35 +12,20 @@ import { renderBuildControls, renderBuildReadout, summariseBuildRoute } from './
 import { drawSitePlan, renderConnectionControls } from './connection-controls.js';
 import { createViewer, initialView } from './viewer.js';
 import { download, to3dm, toObj } from './export.js';
-import { getFile, removeFile, saveFile } from './assets.js';
+import { getFile, maxReferenceBytes, removeFile, removeFiles, saveFile, saveFiles } from './assets.js';
 import { icon, insertIcons } from './icons.js';
+import { buildingSettings, copyWorkspace, makeWorkspaceFile, maxIterations, readWorkspaceFile } from './workspace-file.js';
 
 const $ = (selector) => document.querySelector(selector);
 const id = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const cap = (value, min, max) => Math.min(max, Math.max(min, value));
 const workspaceKey = 'fawn-of-time-studio-v1';
-const maxIterations = 12;
 const studioArenaUrl = 'https://fawnlchan-hue.github.io/studio-III-thoughts/data/arena.obj';
 
 function presetDetails(iteration) {
   if (iteration.preset !== 'imported') return formDetails(iteration.preset);
   const record = state.models.find(({ id }) => id === iteration.modelId);
   return { name: record?.name ?? 'Imported model', caption: 'Imported mesh', icon: 'cube', defaults: importedDefaults };
-}
-
-function buildingSettings(preset, site) {
-  const definition = formDetails(preset);
-  return {
-    site,
-    grounding: definition?.ground ?? 'landform',
-    params: { approach: 20, passageWidth: 21, ...(definition?.defaults ?? importedDefaults) },
-    routes: routeDefaults(site),
-    connections: preset === 'tower' ? structuredClone(towerLinkDefaults) : undefined,
-    courtyard: preset === 'tower' ? { use: 'terrace', area: 68 } : undefined,
-    climate: { ...climateDefaults },
-    research: { ...researchDefaults },
-    form: { rotation: 0, boundary: 'fit' },
-  };
 }
 
 function makeIteration(preset, name, modelId, site) {
@@ -521,9 +506,12 @@ function renderSketches() {
     remove.innerHTML = icon('x');
     remove.onclick = async () => {
       try {
-        await removeFile(sketch.id);
         const owner = state.concepts.find(({ sketches }) => sketches.includes(sketch));
-        if (owner) owner.sketches = owner.sketches.filter((item) => item !== sketch);
+        if (!owner) return;
+        const shared = state.concepts.some((building) => building !== owner
+          && building.sketches.some((item) => item.id === sketch.id));
+        if (!shared) await removeFile(sketch.id);
+        owner.sketches = owner.sketches.filter((item) => item !== sketch);
         save();
         renderSketches();
       } catch {
@@ -962,7 +950,7 @@ async function importFile(file, source) {
     setImportFeedback('Choose a PNG, JPG, WebP, GIF, GLB, OBJ or STL file.');
     return;
   }
-  if (file.size > 25 * 1024 * 1024 || !file.size) {
+  if (file.size > maxReferenceBytes || !file.size) {
     setImportFeedback('Choose a nonempty file up to 25 MB.');
     return;
   }
@@ -1002,6 +990,47 @@ async function importFile(file, source) {
     $('#studio-arena').disabled = false;
     input.value = '';
   }
+}
+
+const workspaceDialog = $('#workspace-dialog');
+const workspaceInput = $('#workspace-input');
+const workspaceFeedback = $('#workspace-feedback');
+const workspaceButtons = [...workspaceDialog.querySelectorAll('button')];
+
+async function transferWorkspace(message, run) {
+  for (const button of workspaceButtons) button.disabled = true;
+  workspaceFeedback.textContent = message;
+  try {
+    await run();
+    workspaceDialog.close();
+  } catch (error) {
+    workspaceFeedback.textContent = error.message || 'The workspace file could not be transferred.';
+  } finally {
+    for (const button of workspaceButtons) button.disabled = false;
+    workspaceInput.value = '';
+  }
+}
+
+async function importWorkspace(file) {
+  const { workspace, files } = copyWorkspace(await readWorkspaceFile(file), id);
+  const { conceptId, compare, linked, mode } = workspace;
+  const combined = { conceptId, compare, linked, mode,
+    concepts: [...state.concepts, ...workspace.concepts], models: [...state.models, ...workspace.models] };
+  if (files.length) await saveFiles(files);
+  try {
+    localStorage.setItem(workspaceKey, JSON.stringify(combined));
+  } catch {
+    if (files.length) await removeFiles(files.map(([fileId]) => fileId));
+    throw new Error('There is not enough browser storage to save the workspace.');
+  }
+  Object.assign(state, combined);
+  clearTimeout(saveTimer);
+  $('#save-status').textContent = 'Saved on this device';
+  settingsTab = 'form';
+  renderConcepts();
+  renderStudy();
+  const count = workspace.concepts.length;
+  notify(count === 1 ? 'Imported 1 building.' : `Imported ${count} buildings.`);
 }
 
 insertIcons();
@@ -1091,6 +1120,23 @@ $('#concept-form').onsubmit = (event) => {
 };
 $('#concept-preset').onchange = updateConceptOrigin;
 $('#concept-name').oninput = (event) => event.target.setCustomValidity('');
+$('#open-workspace').onclick = () => {
+  workspaceFeedback.textContent = '';
+  workspaceDialog.showModal();
+};
+$('#export-workspace').onclick = () => transferWorkspace('Packing workspace and references…', async () => {
+  const file = await makeWorkspaceFile(state, getFile);
+  download(file, 'Fawn of Time Workspace', 'fawn');
+  notify('Workspace file ready to share.');
+});
+$('#import-workspace').onclick = () => workspaceInput.click();
+workspaceInput.onchange = () => {
+  const [file] = workspaceInput.files;
+  if (file) transferWorkspace('Opening workspace…', () => importWorkspace(file));
+};
+workspaceDialog.addEventListener('cancel', (event) => {
+  if ($('#import-workspace').disabled) event.preventDefault();
+});
 $('#open-import').onclick = () => {
   setImportFeedback('');
   $('#import-dialog').showModal();
