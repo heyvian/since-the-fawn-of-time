@@ -2,6 +2,7 @@ import { beam, buffer, center, clamp, cubic, group, horizontalDistance, lateral,
 import { portalBreaks, portalPoint } from './portals.js';
 import { hull, inside, makeLanding, sweptCrossings } from './routes.js';
 import { shellArch } from '../shell-study.js';
+import { addCellField, faceWave, printBays } from './envelope.js';
 
 function arcPort(ring, i, width, owner) {
   return makeLanding(ring, i, ring[0].y, width, owner);
@@ -122,7 +123,7 @@ function bridgeShell(parent, rows, finishes) {
   return mesh(parent, geometry, finishes, 'Closed gallery enclosure');
 }
 
-export function buildGallery(parent, gallery, settings, shell, detail) {
+export function buildGallery(parent, gallery, settings, shell, detail, facade, allowance) {
   const points = gallery.points;
   const last = points.length - 1;
   const [a, b] = [gallery.start.portal, gallery.end.portal];
@@ -165,12 +166,14 @@ export function buildGallery(parent, gallery, settings, shell, detail) {
     const sin = Math.sin(Math.PI * t);
     const width = widthAt(gallery.width, gallery.wrap, t);
     const head = mix(a.head, b.head, t);
+    const family = facade?.claddingField ?? 'grid';
+    const skinLine = facade ? faceWave(facade, t, detailsHeight(points[i].y), family) : .50;
     const crown = mode === 'rigid' ? .34 : mode === 'shell' ? settings.crown * .23
       : settings.crown * (.14 + settings.pressure / 100 * .23 * (1 - settings.tension / 180));
     const innerRise = (u) => (flexible ? 1 - (2 * u - 1) ** 2 : shellArch(shell, 2 * u - 1)) * sin * crown
       * (flexible ? 1 : shell.rise);
     const roofThickness = (u) => mix(.16, shell.gauge, sin) + (mode === 'bubble' ? settings.pressure / 320 * sin * Math.sin(Math.PI * u) : 0);
-    const silhouette = (u) => innerRise(u) + sin * ((2 * u - 1) * gallery.wrap * .13
+    const silhouette = (u) => innerRise(u) + sin * ((2 * u - 1) * gallery.wrap * (.09 + skinLine * .17)
       - (flexible ? settings.sag / 520 * (1 - settings.tension / 105) : 0));
     const fromStart = horizontalDistance(q, points[0]);
     const fromEnd = horizontalDistance(q, points[last]);
@@ -190,6 +193,7 @@ export function buildGallery(parent, gallery, settings, shell, detail) {
   }
   rows.push(end, insideB);
   bridgeShell(rail, rows, ['path', 'clay', 'glass', flexible ? 'sail' : 'edge']);
+  if (facade) wrapBridgeFacade(parent, rows, points, facade, allowance);
 
   const spine = group(parent, 'Edge girders');
   for (const sign of [-1, 1]) {
@@ -228,5 +232,41 @@ export function buildGallery(parent, gallery, settings, shell, detail) {
       beam(door, q, q.clone().setY(head), .075, 'shade', 'Terrace door frame', 4);
     }
     beam(door, left.clone().setY(head), right.clone().setY(head), .075, 'shade', 'Terrace door head', 4);
+  }
+}
+
+function detailsHeight(height) { return (height % 36) / 36; }
+
+function wrapBridgeFacade(parent, rows, points, facade, allowance) {
+  const { glazingField, claddingField, printAmount } = facade;
+  if (glazingField === 'grid' && claddingField === 'grid' && !printAmount) return;
+  const envelope = group(parent, 'Gallery cladding continued from the tower');
+  const positions = [[], []], faces = [[], []];
+  const add = (vertices, type) => {
+    const offset = positions[type].length / 3;
+    positions[type].push(...vertices.flatMap((q) => q.toArray()));
+    for (let i = 1; i < vertices.length - 1; i += 1) faces[type].push(offset, offset + i, offset + i + 1);
+  };
+  const span = points.length;
+  const portalKeepout = 4;
+  const strips = [[1, 2, 3, 1], [-1, -1, -2, 0]];
+  for (const [sign, sill, head, foot] of strips) {
+    const side = (i) => lateral(points, i).multiplyScalar(sign);
+    const line = (i, index) => rows[i + 1].outer.at(index).clone().addScaledVector(side(i), .046);
+    const spacing = facade.fieldScale > 55 ? 2 : 3;
+    for (let i = portalKeepout; i < span - portalKeepout - 1; i += spacing) {
+      const j = Math.min(span - portalKeepout - 1, i + spacing);
+      const glazing = [line(i, sill), line(i, head), line(j, head), line(j, sill)];
+      const apron = [line(i, foot), line(i, sill), line(j, sill), line(j, foot)];
+      if (glazingField !== 'grid') addCellField(glazing, side(i), glazingField, facade, i, false, add, allowance,
+        Math.max(0, facade.windowRelief) / 310);
+      if (claddingField !== 'grid') addCellField(apron, side(i), claddingField, facade, i, true, add, allowance,
+        Math.max(0, facade.claddingRelief) / 300, { floor: 0, column: i, count: span });
+      else if (printAmount) printBays(apron, side(i), { ...facade, printAmount: printAmount * .43 }, 0, i, span, add, allowance);
+    }
+  }
+  for (const i of [0, 1]) {
+    if (faces[i].length) mesh(envelope, buffer(positions[i], faces[i]), i ? 'glass' : 'edge',
+      i ? 'Shared façade glazing field' : 'Shared façade cladding field');
   }
 }

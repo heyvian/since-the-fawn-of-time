@@ -7,7 +7,7 @@ const finishes = {
   dark: ['#494a42', .78], sail: ['#e8ddc6', .75], membrane: ['#d8cdb3', .71], water: ['#87abb3', .44],
   ice: ['#b6d9de', .55], patina: ['#987b62', .79],
   poolBlue: ['#1c91bb', .33], laneBlue: ['#244b85', .51], rinkRed: ['#983f50', .59],
-  marketCanvas: ['#bb644e', .75], marketCanvasAlt: ['#d6a35b', .73],
+  marketCanvas: ['#a69e90', .82], marketCanvasAlt: ['#bcb2a1', .80],
   contextGround: ['#e6e3d8', .91], contextPath: ['#c9c7bc', .93], contextBlock: ['#d4d0c6', .92],
   contextPark: ['#c9cec1', .97], river: ['#bdcdd0', .6],
   contextHigh: ['#c0c7ca', .86], contextModerate: ['#c7cfca', .9], contextLow: ['#d1d6c9', .94],

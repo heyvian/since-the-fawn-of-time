@@ -6,10 +6,11 @@ import { area, atHeight, beam, box, buffer, center, clamp, closedShell, deck, gr
 import { fitPortal, portalBreaks, portalPoint, portalSpan } from './portals.js';
 import { hull, inside, makeLanding } from './routes.js';
 import { arenaSection, bladeRing, terraceRing, venueSection } from './studio-profiles.js';
-import { courtyardPlan, leanTowers, podiumOpening, renderCourtyard, renderRoof } from './tower-public.js';
+import { courtyardPlan, fitTowerPlacement, growRoofShoulders, leanTowers, parcelTerrace, podiumOpening, renderCourtyard, renderRoof } from './tower-public.js';
 import { climateProfile } from './environment.js';
 import { renderMarketStall } from './route-programme.js';
 import { shellArch } from '../shell-study.js';
+import { addCellField, printBays } from './envelope.js';
 
 function ringProfile({ width, depth, y, t = 0, p, dx = 0, dz = 0, angle = 0, reverse = 1, lift = 0, scale = 1 }) {
   const form = languages[p.language] ?? languages.ribbon;
@@ -82,7 +83,7 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
   function add(quad, type) {
     const offset = surface[type].length / 3;
     surface[type].push(...quad.flatMap((q) => q.toArray()));
-    faces[type].push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
+    for (let i = 1; i < quad.length - 1; i += 1) faces[type].push(offset, offset + i, offset + i + 1);
   }
   function shapedPanel(quad, normal, floor, j, cladding, t) {
     const pattern = cladding ? p.claddingPattern : p.windowPattern;
@@ -93,6 +94,16 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
     const depth = relief / 100 * strength + fold;
     const framed = !cladding && p.glazingStyle === 'framed';
     const full = !cladding && p.glazingStyle === 'full';
+    const field = cladding ? p.claddingField : p.glazingField;
+    if (cladding && p.printAmount && (!field || field === 'grid')) {
+      printBays(quad, normal, p, floor, j, count, add, ctx.envelopeAllowance);
+      return quad;
+    }
+    if (field && field !== 'grid') {
+      addCellField(quad, normal, field, p, (floor * 11 + j * 7) % 31, cladding, add,
+        ctx.envelopeAllowance, relief / 100 * strength * .65, cladding ? { floor, column: j, count } : undefined);
+      return quad;
+    }
     if (!depth && !framed) {
       add(quad, cladding ? 0 : 1);
       return quad;
@@ -154,7 +165,9 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
         const usedWidth = horizontalDistance(row[j], row[k]);
         if (usedWidth > .10) solarPanels.push({ corners: panel, normal, width: usedWidth, phase: j });
       }
-      if ((cladding || p.glazingStyle === 'original' || p.glazingStyle == null)
+      const regular = cladding ? (!p.claddingField || p.claddingField === 'grid') && !p.printAmount
+        : (!p.glazingField || p.glazingField === 'grid');
+      if (regular && (cladding || p.glazingStyle === 'original' || p.glazingStyle == null)
         && floor % (body.rings.length > 16 ? 3 : 1) === 0 && j % (p.fabrication > 65 ? 3 : 6) === 0) {
         const stop = Math.min(body.rings.length - 1, floor + (body.rings.length > 16 ? 3 : 1));
         const a = centers[floor].clone().lerp(row[j], .997);
@@ -277,13 +290,16 @@ function towerPlan(p, ctx) {
     });
     return { key: i ? 'east' : 'west', title: i ? 'East blade tower' : 'West blade tower', rings, pitch, side };
   });
+  const placement = fitTowerPlacement(pair, p, ctx);
   const lean = leanTowers(pair, p.towerLean, ctx);
+  growRoofShoulders(pair, p, ctx);
   const podium = Array.from({ length: terraceIndex }, (_, index) => {
     const level = index + 1;
     const encounter = (ctx.iteration.research.encounter - 35) / 100;
     const local = terraceRing(p, 1 - index * .046 + encounter * .08, g + level * pitch);
-    const outer = transform(local.map((q) => climateProfile(q, ctx.environment, p.depth * (.075 + level * .015))), ctx.pose);
-    const inner = inward(outer, mix(.42, .60, p.aperture / 100) + index * .033);
+    const neutral = transform(local.map((q) => climateProfile(q, ctx.environment, p.depth * (.075 + level * .015))), ctx.pose);
+    const outer = parcelTerrace(neutral, level, ctx);
+    const inner = inward(neutral, mix(.42, .60, p.aperture / 100) + index * .033);
     return { level, outer, inner };
   });
   const publicDeck = podium.at(-1);
@@ -364,7 +380,7 @@ function towerPlan(p, ctx) {
   if (basin?.obstacle) obstacles.push(basin.obstacle);
   const passage = basin?.obstacle
     ? ctx.pose(point(basin.x + basin.width / 2 + 2.55, g, basin.z)) : court;
-  return { pair, lean, basin, podium, bridges, obstacles, targets, arrivals, terraceIndex, plazaLevel, pitch, court: passage,
+  return { pair, lean, placement, basin, podium, bridges, obstacles, targets, arrivals, terraceIndex, plazaLevel, pitch, court: passage,
     requested: sky.mode === 'off' ? 0 : sky.count, roofRequested: roof.mode !== 'off',
     footprints: [...pair.flatMap((body) => body.rings.map((ring, i) => ({ cell: 0, ring, upper: i > 0 }))),
       ...podium.map(({ outer }) => ({ cell: 0, ring: outer, upper: true }))] };
@@ -521,37 +537,14 @@ function renderTower(parent, p, ctx, plan, doors, solarPanels) {
     baseToGrade(host, body.rings[0], ctx);
     floors(host, body, p, ctx.detail);
     facadeBatch(host, body, all, solarPanels, p, ctx);
-    const final = body.rings.at(-1);
-    const rim = group(host, 'Roof perimeter');
-    const front = ctx.pose(point(0, 0, body.side)).sub(ctx.pointAt).setY(0).normalize();
-    const crown = center(final);
-    const top = final.map((q) => {
-      const tilt = clamp(q.clone().sub(crown).dot(front) / Math.max(1, p.depth * .22), -.5, .5);
-      const rise = p.roofUse === 'plain' && p.crownForm === 'blade' ? mix(.80, 2.10, p.lean / 100) : .28;
-      const echo = p.contextEcho / 100 * (tilt * tilt * 3.5);
-      return q.clone().setY(q.y + .32 + (tilt + .5) * rise + echo);
-    });
     const roofDoor = all.find((door) => door.owner === body.key && door.portal && !door.portal.next);
     renderRoof(host, body, p, ctx, roofDoor);
-    if (!roofDoor) skin(rim, [final, top], 'edge', 'Rising roof parapet', { wrap: true });
-    else {
-      for (let j = 0; j < final.length; j += 1) {
-        const k = (j + 1) % final.length;
-        const cut = portalSpan(roofDoor.portal, j);
-        const bands = cut ? [[0, cut[0]], [cut[1], 1]] : [[0, 1]];
-        for (const band of bands) {
-          if (band[1] - band[0] < 1e-6) continue;
-          skin(rim, [band.map((f) => final[j].clone().lerp(final[k], f)),
-            band.map((f) => top[j].clone().lerp(top[k], f))], 'edge', 'Rising roof parapet');
-        }
-      }
-    }
   }
   const spans = group(parent, 'Curved inter-tower connections');
   let index = 0;
   for (const { gallery, settings, type, floor } of plan.bridges) {
     const host = group(spans, type === 'roof' ? 'Roof transfer gallery' : `Sky gallery ${++index} · level ${floor}`);
-    buildGallery(host, gallery, settings, ctx.shell, ctx.detail);
+    buildGallery(host, gallery, settings, ctx.shell, ctx.detail, p, ctx.envelopeAllowance);
     if (type === 'roof') {
       const body = plan.pair[1];
       const roof = center(body.rings.at(-1));

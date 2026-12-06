@@ -228,9 +228,13 @@ dialog p { color: var(--muted); line-height: 1.5; }
 .drawing-notes { margin: 11px 0 0; font-size: 11px; }
 .drawing-notes dt { margin: 7px 0 2px; color: var(--accent); font-weight: 700; }
 .drawing-notes dd { margin: 0; line-height: 1.45; color: var(--muted); }
-.settings-tabs { display: flex; gap: 3px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.settings-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 7px 8px; border-bottom: 1px solid var(--line); background: #f4f0e9; }
 .settings-tabs button { flex: 1; min-width: 0; padding: 7px 4px; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 5px; font-size: 11px; font-weight: 650; }
 .settings-tabs button[aria-selected="true"] { background: var(--accent-pale); color: var(--accent); border-color: #e7d5d8; }
+.property-group { padding: 8px 10px; margin-top: 8px; }
+.property-group > summary { color: var(--ink); padding-block: 2px; }
+.property-group[open] > summary { color: var(--accent); border-bottom: 1px solid var(--line); padding-bottom: 7px; }
+.property-group .form-field, .property-group .parameter { margin-top: 11px; }
 .tab-section { grid-column: 1 / -1; min-width: 0; }
 .climate-readout { padding: 8px; margin: 9px 0; line-height: 1.45; color: var(--ink); background: #f1ede4; border-radius: 6px; font-size: 11px; }
 .climate-check { display: flex; align-items: center; gap: 6px; font-size: 11px; }

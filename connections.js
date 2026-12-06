@@ -36,10 +36,16 @@ export const bridgeLayouts = { parallel: 'Parallel', cross: 'Criss-cross in plan
 export const reliefPatterns = { even: 'Even', random: 'Seeded random', top: 'Stronger near the top', bottom: 'Stronger near the base' };
 export const glazingStyles = { original: 'Original glazing', full: 'Floor-to-ceiling glass', framed: 'Deep frames' };
 export const roofUses = { plain: 'Roof terrace', patio: 'Public patio', walk: 'Roof walk' };
-export const crownForms = { blade: 'Sloped blade', ribbon: 'Curved crown', shell: 'Vaulted shell crown', visor: 'Cantilevered hat', split: 'Split fins' };
+export const crownForms = { blade: 'Raised blade edge', ribbon: 'Swept façade ribbon', shell: 'Inward-folding shell',
+  visor: 'Cantilevered roof patio', split: 'Split façade crest' };
+export const facadeFields = { grid: 'Panel grid', hex: 'Hexagonal cells', warped: 'Deformed hexagonal cells',
+  voronoi: 'Voronoi cells', branching: 'Slime mold-inspired branching' };
+export const printCourses = { floor: 'One bead per floor', half: 'Two beads per floor', wide: 'One bead per two floors' };
 export const towerStudyDefaults = { towerLean: 0, podiumCut: 0, cutBearing: 0,
   claddingRelief: 0, claddingPattern: 'even', windowRelief: 0, windowPattern: 'even', glazingStyle: 'original',
-  roofUse: 'plain', crownForm: 'blade', roofWind: 50, contextEcho: 0 };
+  roofUse: 'plain', crownForm: 'blade', roofWind: 50, contextEcho: 0, roofGrowth: 62, roofRise: 57,
+  towerSpiral: 0, towerSlump: 0, towerPlacement: 0, towerSpacing: 46, claddingField: 'grid', glazingField: 'grid', fieldScale: 40,
+  printAmount: 0, printCourse: 'floor', seamRotation: 0, seamStagger: 0 };
 export const networkPalettes = {
   maya: { label: 'Maya source colours', high: '#6879ad', moderate: '#adbfe4', low: '#fffefa' },
   plan: { label: 'Studio plan colours', high: '#ab465b', moderate: '#63559e', low: '#3c7f75' },

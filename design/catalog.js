@@ -56,6 +56,8 @@ export const parameterSpecs = {
     ['gap', 'Courtyard separation', 0, 100, '%'], ['asymmetry', 'Tower height contrast', 0, 100, '%'],
     ['towerPitch', 'Floor-to-floor', 31, 48, 'dm'], ['podiumLevels', 'Elevated terrace level', 1, 4, ''],
     ['towerLean', 'Tower lean · apart ↔ together', -12, 12, '°'],
+    ['towerSpiral', 'Counter-rotation through height', -120, 120, '°'],
+    ['towerSlump', 'Slump and lower-body spread', 0, 100, '%'],
     ['contextEcho', 'Echoes of the arena and casino', 0, 100, '%'], ...shaping,
   ],
   custom: [

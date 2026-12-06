@@ -6,13 +6,17 @@ import { languages } from './precedents.js';
 export function bladeRing(p, side, t, y, wind, shelter, windYaw) {
   const transition = (1 - smooth(clamp(t / .49, 0, 1))) ** mix(1.3, 2.3, p.gesture / 100);
   const interval = p.width * mix(.30, .37, p.gap / 100);
-  const shaft = p.width * mix(.121, .160, p.lobe / 100) * mix(1, .78, t);
+  const settle = (p.towerSlump ?? 0) / 100;
+  const bulge = Math.sin(Math.PI * t) ** 1.7;
+  const spiral = (p.towerSpiral ?? 0) / 180 * Math.PI * smooth(t);
+  const shaft = p.width * mix(.121, .160, p.lobe / 100) * mix(1, .78, t) * (1 + settle * .22 * bulge);
   const toe = p.width * mix(.09, .19, p.flare / 100) * transition;
-  const breadth = p.depth * mix(.28, .44, p.lobe / 100) * (1 - t * .24 + transition * .33);
+  const breadth = p.depth * mix(.28, .44, p.lobe / 100) * (1 - t * .24 + transition * .33 + settle * .26 * bulge);
   const dx = side * (interval + p.width * (.027 + p.lean * .00041) * t - toe / 2)
-    + wind.x * shelter * transition * p.width * .07;
-  const dz = side * p.depth * (.046 + .035 * t) + wind.z * shelter * transition * p.depth * .15;
-  const angle = side * ((p.twist - 48) * .0025 * t - .075) + windYaw * transition * .30;
+    + wind.x * shelter * transition * p.width * .07 + side * p.width * .027 * Math.sin(spiral);
+  const dz = side * p.depth * (.046 + .035 * t) + wind.z * shelter * transition * p.depth * .15
+    + p.depth * (.085 * Math.sin(spiral) + settle * (.27 * bulge + .11 * t * t));
+  const angle = side * ((p.twist - 48) * .0025 * t - .075 + spiral) + windYaw * transition * .30 + side * settle * .13 * bulge;
   const bevel = mix(.12, .32, p.fluidity / 100) * (p.language === 'folded' ? .68 : 1);
   const x = (shaft + toe) / 2;
   const z = breadth / 2;

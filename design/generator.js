@@ -132,6 +132,8 @@ export function generate(iteration, imported, detailing) {
     lean: plan.lean, podiumOpenings: plan.podium.map(({ level, cut }) => ({ level, sectors: cut?.length ?? 0 })),
     bridgeLayout: request.connections?.sky?.layout ?? 'parallel',
     adaptableBays: form.userData.adaptableBays,
+    roofs: plan.pair.map(({ roof }) => roof),
+    placement: plan.placement,
     available: plan.pair[0].rings.length - plan.terraceIndex - 2, requested: plan.requested, roofRequested: plan.roofRequested,
     spans: plan.bridges.map(({ type, floor, gallery }) => ({
       type, floor, elevation: gallery.start.point.y, width: gallery.width, openSpan: gallery.span, curvature: gallery.depth,

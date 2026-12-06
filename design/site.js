@@ -7,6 +7,7 @@ import { branchAt, gradeProfile, inside, publicGradeLimit, routeMetrics, solveAp
 import { renderRouteProgramme } from './route-programme.js';
 import { renderEncounterLinks } from './public-realm.js';
 import { buildJunctionDeck, districtSurface } from './deck-junctions.js';
+import { segmentedGuards } from './guard-bands.js';
 
 export function inCell(x, z, ring, margin = 0) {
   let inRing = false;

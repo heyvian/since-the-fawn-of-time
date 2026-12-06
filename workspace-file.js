@@ -1,7 +1,7 @@
 import { maxReferenceBytes } from './assets.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
-import { bridgeLayouts, courtyardPrograms, crownForms, entranceForms, glazingStyles, linkForms, networkPalettes,
+import { bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses,
   reliefPatterns, roofUses, routeDefaults, routeForms, routeLandings, routePatterns, routeStudyDefaults,
   routeUses, sites, tiers, towerLinkDefaults, towerPrograms, towerStudyDefaults } from './connections.js';
 import { critique, formDetails, grounding, importedDefaults } from './design/catalog.js';
@@ -106,6 +106,12 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !choice(newParams.glazingStyle, glazingStyles) || !choice(newParams.roofUse, roofUses)
     || !choice(newParams.crownForm, crownForms) || !number(newParams.roofWind, 0, 100)
     || !number(newParams.contextEcho, 0, 100)
+    || !number(newParams.towerSpiral, -120, 120) || !number(newParams.towerSlump, 0, 100)
+    || !number(newParams.towerPlacement, -180, 180) || !number(newParams.towerSpacing, 0, 100)
+    || !number(newParams.roofGrowth, 0, 100) || !number(newParams.roofRise, 0, 100)
+    || !choice(newParams.claddingField, facadeFields) || !choice(newParams.glazingField, facadeFields)
+    || !number(newParams.fieldScale, 0, 100) || !number(newParams.printAmount, 0, 100) || !choice(newParams.printCourse, printCourses)
+    || !number(newParams.seamRotation, -180, 180) || !number(newParams.seamStagger, 0, 100)
     || !object(connections) || Object.keys(connections).length !== 2
     || !settingsMatch({ ...connections, sky: { layout: 'parallel', ...connections.sky } }, defaults.connections)
     || !choice(connections.sky.layout ?? 'parallel', bridgeLayouts)

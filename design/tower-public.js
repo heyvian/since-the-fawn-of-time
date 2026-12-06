@@ -1,11 +1,12 @@
 import { courtyardPrograms } from '../connections.js';
-import { atHeight, beam, box, center, clamp, closedShell, group, horizontalDistance, mix, point, shellBearing, skin, smooth, solid, tau } from './geometry.js';
+import { area, atHeight, beam, box, center, clamp, closedShell, group, horizontalDistance, mix, point, skin, smooth, solid, tau } from './geometry.js';
 import { districtRoutes } from './district-routes.js';
 import { hull, inside } from './routes.js';
-import { shellArch } from '../shell-study.js';
+import { faceWave } from './envelope.js';
+import { portalSpan } from './portals.js';
 
 export function leanTowers(pair, requested, ctx) {
-  const axis = ctx.pose(point(1, 0, 0)).sub(ctx.pointAt).setY(0).normalize();
+  const axis = center(pair[1].rings[0]).sub(center(pair[0].rings[0])).setY(0).normalize();
   const base = pair[0].rings[0][0].y;
   const ease = (height) => height * smooth(clamp(height / 18, 0, 1));
   const rate = Math.tan(requested * Math.PI / 180);
@@ -38,6 +39,63 @@ export function leanTowers(pair, requested, ctx) {
     }
   }
   return { requested, travel: tips.map((q) => q * scale), degrees: Math.atan(rate * scale) * 180 / Math.PI };
+}
+
+export function fitTowerPlacement(pair, p, ctx) {
+  const angle = p.towerPlacement * Math.PI / 180;
+  const cosine = Math.cos(angle), sine = Math.sin(angle);
+  const pivot = ctx.pointAt;
+  for (const { rings } of pair) {
+    for (const ring of rings) for (const q of ring) {
+      const x = q.x - pivot.x, z = q.z - pivot.z;
+      q.x = pivot.x + x * cosine - z * sine;
+      q.z = pivot.z + x * sine + z * cosine;
+    }
+  }
+  const axis = center(pair[1].rings[0]).sub(center(pair[0].rings[0])).setY(0).normalize();
+  const margin = .87 + p.ground * .0048;
+  for (const body of pair) {
+    const direction = axis.clone().multiplyScalar(body.side);
+    const outline = hull(body.rings.flat());
+    const boundary = outline.flatMap((q, i) => [q, q.clone().lerp(outline[(i + 1) % outline.length], .5)]);
+    const fits = (d) => boundary.every((q) => ctx.groundAllowance(q.clone().addScaledVector(direction, d), margin));
+    if (!fits(0)) continue;
+    // Keep each blade in its first continuous legal stretch along the pair axis.
+    let reach = 0;
+    while (reach < Math.max(...ctx.dimensions) && fits(reach + 1)) reach += 1;
+    let min = reach, max = reach + 1;
+    for (let i = 0; i < 6; i += 1) {
+      const test = (min + max) / 2;
+      if (fits(test)) min = test;
+      else max = test;
+    }
+    for (const ring of body.rings) for (const q of ring) q.addScaledVector(direction, min * p.towerSpacing / 100);
+  }
+  const feet = pair.map(({ rings }) => center(rings[0]));
+  return { bearing: p.towerPlacement, centers: feet.map((q) => q.toArray()), pivot: pivot.toArray(),
+    separation: horizontalDistance(feet[0], feet[1]) };
+}
+
+export function parcelTerrace(ring, level, ctx) {
+  const { pointAt: center, cells: [cell] } = ctx;
+  const margin = 1.14 + ctx.params.ground * .0048;
+  return ring.map((q) => {
+    const ray = q.clone().sub(center).setY(0).normalize();
+    let distance = Infinity;
+    for (const [i, [x, z]] of cell.ring.entries()) {
+      const [bx, bz] = cell.ring[(i + 1) % cell.ring.length];
+      const u = bx - x, v = bz - z;
+      const denominator = ray.x * v - ray.z * u;
+      if (Math.abs(denominator) < 1e-7) continue;
+      const t = ((x - center.x) * v - (z - center.z) * u) / denominator;
+      const s = ((x - center.x) * ray.z - (z - center.z) * ray.x) / denominator;
+      if (t > 0 && s >= 0 && s <= 1) distance = Math.min(distance, t);
+    }
+    if (!Number.isFinite(distance)) return q;
+    const target = center.clone().addScaledVector(ray, distance * (.87 - level * .035)).setY(q.y);
+    const growth = q.clone().lerp(target, .80);
+    return ctx.groundAllowance(growth, margin) ? growth : q;
+  });
 }
 
 export function podiumOpening(podium, params, ctx, doors, blades) {
@@ -177,99 +235,152 @@ export function renderCourtyard(parent, study, ctx) {
   }
 }
 
+export function growRoofShoulders(pair, p, ctx) {
+  const outward = center(pair[1].rings[0]).sub(center(pair[0].rings[0])).setY(0).normalize();
+  const wind = ctx.environment.wind;
+  const strength = { blade: 0, ribbon: .58, shell: .66, visor: 1, split: .48 }[p.crownForm];
+  for (const [index, body] of pair.entries()) {
+    const top = body.rings.length - 1;
+    const other = pair[1 - index];
+    const ring = body.rings[top];
+    const baseArea = area(ring);
+    const requested = p.roofGrowth / 100 * strength * 3.4;
+    if (!requested) { body.roof = { projection: 0, area: baseArea, added: 0 }; continue; }
+    const direction = outward.clone().multiplyScalar(body.side).addScaledVector(wind, -.86).normalize();
+    const levels = body.rings.slice(-4);
+    for (let i = 1; i < levels.length; i += 1) {
+      const rim = levels[i];
+      const reference = top - levels.length + i + 1;
+      const core = center(rim);
+      const opposing = other.rings[reference] ?? [];
+      const bound = opposing.length ? Math.max(...opposing.map((q) => q.dot(direction))) : -Infinity;
+      const expand = (factor) => rim.map((q) => {
+        const radial = q.clone().sub(core).setY(0).normalize();
+        const bias = .20 + .80 * Math.max(0, radial.dot(direction)) ** 1.7;
+        return q.clone().addScaledVector(radial, bias * requested * factor * smooth(i / (levels.length - 1)));
+      });
+      const fits = (shape) => shape.every((q, j) => {
+        const next = shape[(j + 1) % shape.length];
+        return [q, q.clone().lerp(next, .50)].every(ctx.envelopeAllowance)
+          && (q.dot(direction) > bound + 3.95 || q.dot(outward) * body.side
+            > Math.max(...opposing.map((v) => v.dot(outward) * body.side)) + 3.95);
+      });
+      let lo = 0, hi = 1;
+      for (let j = 0; j < 8; j += 1) {
+        const factor = (lo + hi) / 2;
+        if (fits(expand(factor))) lo = factor;
+        else hi = factor;
+      }
+      const built = expand(lo);
+      body.rings[reference] = built;
+      if (reference === top) {
+        const projection = Math.max(...built.map((q, j) => horizontalDistance(q, ring[j])));
+        const actual = area(built);
+        body.roof = { requested, projection, area: actual, added: Math.max(0, actual - baseArea) };
+      }
+    }
+  }
+}
+
 export function renderRoof(parent, body, p, ctx, door) {
   const ring = body.rings.at(-1);
   const mid = center(ring);
-  const wide = ctx.pose(point(0, 0, 1)).sub(ctx.pointAt).setY(0).normalize();
-  const narrow = point(wide.z, 0, -wide.x);
-  const reach = Math.max(...ring.map((q) => Math.abs(q.clone().sub(mid).dot(wide))));
-  const breadth = Math.max(...ring.map((q) => Math.abs(q.clone().sub(mid).dot(narrow))));
-  const safe = (q, distance = 1.4) => !door || horizontalDistance(q, door.point) > door.width * .62 + distance;
-  if (p.roofUse !== 'plain') {
-    const host = group(parent, p.roofUse === 'walk' ? 'Roof lookout walk' : 'Roof patio');
-    const perimeter = ring.map((q) => mid.clone().lerp(q, .91).setY(q.y + .07));
-    const inner = perimeter.map((q) => mid.clone().lerp(q, .68).setY(q.y));
-    skin(host, [perimeter, inner], 'path', 'Roof lookout paving', { wrap: true });
-    const walk = perimeter.map((q, i) => q.clone().lerp(inner[i], .48));
-    const clear = walk.findIndex((q) => !safe(q, .35));
-    const loop = Array.from({ length: walk.length }, (_, i) => walk[(Math.max(-1, clear) + i + 1) % walk.length]);
-    const stop = loop.findIndex((q) => !safe(q, .35));
-    const run = stop < 0 ? loop : loop.slice(0, stop);
-    if (run.length > 2) ctx.walks.push({ points: run, width: .83, count: 2, speed: .84 });
-    const wind = ctx.environment.wind;
-    const selected = new Set();
-    const weighted = perimeter.map((q, i) => {
-      const next = perimeter[(i + 1) % perimeter.length];
-      const radial = q.clone().lerp(next, .50).sub(mid).setY(0).normalize();
-      return { i, exposure: radial.dot(wind), fits: safe(q, .25) && safe(next, .25) };
-    }).filter(({ fits, exposure }) => fits && exposure > -.04).sort((a, b) => b.exposure - a.exposure);
-    const screening = Math.min(1, p.roofWind / 100 * .79 + ctx.environment.settings.wind / 100 * .34
-      + ctx.environment.enclosure * .16);
-    for (const { i } of weighted.slice(0, Math.round(weighted.length * screening))) selected.add(i);
-    const roofHeight = 1.10 + screening * .80;
-    const glass = group(host, 'Windward clear-view roof screens');
-    for (const i of selected) {
-      const a = perimeter[i], b = perimeter[(i + 1) % perimeter.length];
-      const topA = a.clone().setY(a.y + roofHeight), topB = b.clone().setY(b.y + roofHeight);
-      skin(glass, [[a.clone().setY(a.y + .23), b.clone().setY(b.y + .23)], [topA, topB]], 'viewScreen', 'Clear wind baffle');
-      beam(glass, a, topA, .055, 'shade', 'Screen jamb', 4);
-      beam(glass, topA, topB, .043, 'shade', 'Screen top rail', 5);
-    }
-    const seat = mid.clone().addScaledVector(wind, -.32 * Math.min(breadth, reach));
-    if (p.roofUse === 'patio' && safe(seat)) {
-      for (const sign of [-1, 1]) {
-        const q = seat.clone().addScaledVector(wide, sign * reach * .42).setY(mid.y + .28);
-        if (!safe(q)) continue;
-        const bench = box(host, q, Math.min(.61, breadth * .55), .44, Math.min(1.75, reach * .70), 'patina', 'Leeward patio bench');
-        bench.rotation.y = Math.atan2(wide.x, wide.z);
-      }
-      const planter = seat.clone().setY(mid.y + .22);
-      box(host, planter, Math.min(1.05, breadth), .42, .90, 'green', 'Roof planter');
-    } else if (safe(seat)) {
-      beam(host, seat.clone().addScaledVector(wide, -.55).setY(mid.y + .99),
-        seat.clone().addScaledVector(wide, .55).setY(mid.y + .99), .078, 'shade', 'Facing-view rail');
-    }
-  }
-  if (p.crownForm === 'blade') return;
-  const crown = group(parent, { ribbon: 'Ribbon crown', shell: 'Vaulted shell crown',
-    visor: 'Cantilevered crown hat', split: 'Split crown fins' }[p.crownForm]);
-  if (p.crownForm === 'split') {
-    for (const sign of [-1, 1]) {
-      const toe = mid.clone().addScaledVector(narrow, sign * breadth * .73);
-      if (!safe(toe, .44)) continue;
-      const rows = [-1, -.35, .41, 1].map((t) => {
-        const q = toe.clone().addScaledVector(wide, t * reach * .80);
-        const rise = .46 + (1 - Math.abs(t + .08)) * (1.8 + p.lean / 170);
-        const outward = q.clone().addScaledVector(narrow, sign * .23);
-        return [q, outward, outward.clone().setY(mid.y + rise), q.clone().setY(mid.y + rise + .12)];
-      });
-      solid(crown, rows, 'edge', 'Closed crown fin');
-    }
-    return;
-  }
-  const overhang = p.crownForm === 'visor' ? 1.07 : .84;
-  const position = mid.clone().addScaledVector(wide, reach * .23);
-  const canopy = [-1, -.64, -.30, .20, .55, 1].map((t) => {
-    const q = position.clone().addScaledVector(wide, t * reach * .56);
-    const w = breadth * overhang * mix(.63, 1, 1 - Math.abs(t));
-    const y = mid.y + 2.8 + (1 - t * t) * (p.crownForm === 'ribbon' ? .69 : .27);
-    const count = 13;
-    return Array.from({ length: count }, (_, i) => {
-      const u = i / (count - 1) * 2 - 1;
-      const arch = ctx.shell.rise * shellArch(ctx.shell, u) * (p.crownForm === 'shell' ? (1.10 - .36 * t * t) : .29);
-      return q.clone().addScaledVector(narrow, w * u).setY(y + .125 * t * (1 + u) + arch);
+  const rhythm = p.claddingField !== 'grid' ? p.claddingField : p.glazingField;
+  const wind = ctx.environment.wind;
+  const outside = center(body.rings[0]).sub(ctx.pointAt).setY(0).normalize();
+  const featureSide = wind.clone().addScaledVector(outside, .50).normalize();
+  const glass = group(parent, 'Windward clear-view roof screens');
+  const crown = group(parent, 'Façade-grown crown');
+  const use = p.crownForm === 'visor' && p.roofUse === 'plain' ? 'patio' : p.roofUse;
+  const safe = (q, clearance = 1) => !door || horizontalDistance(q, door.point) > door.width * .55 + clearance;
+  const screening = clamp(p.roofWind / 100 * .76 + ctx.environment.settings.wind / 100 * .35, 0, 1);
+  const rise = .3 + p.roofRise / 100 * 2.9;
+  const zero = ring[0].y;
+
+  const describe = (q, fraction) => {
+    const radial = q.clone().sub(mid).setY(0).normalize();
+    const exposed = radial.dot(featureSide);
+    const windward = radial.dot(wind);
+    const fold = Math.max(0, exposed);
+    const side = Math.abs(radial.dot(outside));
+    const beat = faceWave(p, fraction, 1, rhythm);
+    const lift = {
+      blade: .26 + .28 * fold, ribbon: .16 + .73 * fold ** 1.5,
+      shell: .14 + 1.18 * fold ** 2, visor: .12 + .66 * fold ** 2,
+      split: .09 + .86 * side ** 3,
+    }[p.crownForm];
+    const top = 1.08 + rise * lift * (.81 + beat * .32) + p.contextEcho / 100 * fold ** 3 * .38;
+    const curl = p.crownForm === 'shell' ? fold ** 2 * Math.min(2.68, rise * .87)
+      : p.crownForm === 'ribbon' || p.crownForm === 'visor' ? fold * Math.min(1.62, rise * .47) : fold * .18;
+    const flare = Math.min(.27, curl * .20);
+    const rows = [0, .22, .51, .78, 1].map((t) => {
+      const displacement = Math.sin(t * Math.PI) * flare - t ** 2.7 * curl;
+      const shifted = q.clone().addScaledVector(radial, displacement).setY(zero + top * t);
+      return ctx.envelopeAllowance(shifted) ? shifted : q.clone().setY(shifted.y);
     });
-  });
-  const footprint = canopy.flat();
-  if (!safe(position, .58) || footprint.some((q) => !ctx.envelopeAllowance(q))) return;
-  closedShell(crown, canopy, canopy.map((row) => row.map((q) => q.clone().setY(q.y - ctx.shell.gauge))), 'edge', 'Crown canopy');
-  for (const i of [1, 4]) {
-    const section = canopy[i];
-    const a = section[2].clone().setY(section[2].y - ctx.shell.gauge * .82);
-    const b = section.at(-3).clone().setY(section.at(-3).y - ctx.shell.gauge * .82);
-    for (const head of [a, b]) {
-      const foot = head.clone().lerp(mid.clone().setY(head.y), .22).setY(mid.y);
-      if (safe(foot, .33)) shellBearing(crown, foot, head, wide, .34, ctx.shell, 'Crown shell springing');
+    return { rows, radial, top, windward };
+  };
+
+  const count = ring.length;
+  const open = [];
+  const solidSections = [[]];
+  // The roof bridge opening is cut into the grown edge at the exact façade station.
+  const cut = door ? ring.map((_, i) => portalSpan(door.portal, i)) : [];
+  const first = cut.findIndex(Boolean);
+  for (let j = 0; j < count; j += 1) {
+    const i = (j + Math.max(0, first)) % count, next = (i + 1) % count;
+    const spans = cut[i] ? [[0, cut[i][0]], [cut[i][1], 1]] : [[0, 1]];
+    for (const [lo, hi] of spans) {
+      if (hi - lo < 1e-5) continue;
+      const start = ring[i].clone().lerp(ring[next], lo);
+      const end = ring[i].clone().lerp(ring[next], hi);
+      const a = describe(start, (i + lo) / count), b = describe(end, (i + hi) / count);
+      const screen = use !== 'plain' && Math.min(a.top, b.top) < 1.86 && Math.max(a.windward, b.windward) > 1 - screening * 1.8;
+      const strip = solidSections.at(-1);
+      const continuous = strip.length && strip.at(-1).rows[0].distanceTo(a.rows[0]) < .002;
+      if (screen) {
+        open.push([a, b]);
+        if (strip.length) solidSections.push([]);
+      } else if (continuous) strip.push(b);
+      else if (strip.length) solidSections.push([a, b]);
+      else strip.push(a, b);
+    }
+  }
+  for (const strip of solidSections) {
+    if (strip.length < 2) continue;
+    const wrap = strip[0].rows[0].distanceTo(strip.at(-1).rows[0]) < .002;
+    if (wrap) strip.pop();
+    const outer = strip.map(({ rows }) => rows);
+    const lining = strip.map(({ rows, radial }) => rows.map((q) => q.clone().addScaledVector(radial, -ctx.shell.gauge)));
+    closedShell(crown, outer, lining, 'edge', 'Crown canopy', wrap);
+  }
+  for (const [a, b] of open) {
+    const above = (r) => r.rows[0].clone().setY(zero + 1.16 + screening * .67);
+    const ends = [a.rows[0], b.rows[0]];
+    const heads = [above(a), above(b)];
+    const sill = ends.map((q) => q.clone().setY(q.y + .18));
+    skin(glass, [ends, sill], 'edge', 'Façade sill at roof openings');
+    skin(glass, [sill, heads], 'viewScreen', 'Clear wind baffle');
+    const following = open.find(([next]) => next.rows[0].distanceTo(b.rows[0]) < .002);
+    beam(glass, ends[0], heads[0], .055, 'shade', 'Screen jamb', 4);
+    if (!following) beam(glass, ends[1], heads[1], .055, 'shade', 'Screen jamb', 4);
+    beam(glass, heads[0], heads[1], .047, 'shade', 'Screen top rail', 5);
+  }
+  if (use === 'plain') return;
+  const terrace = group(parent, use === 'walk' ? 'Roof lookout walk' : 'Roof patio');
+  const route = ring.map((q) => mid.clone().lerp(q, .59).setY(zero + .036));
+  const blocked = route.findIndex((q) => !safe(q));
+  const loop = Array.from({ length: route.length }, (_, i) => route[(blocked + i + 1) % route.length]);
+  const stop = loop.findIndex((q) => !safe(q));
+  const clear = stop < 0 ? [...loop, loop[0]] : loop.slice(0, stop);
+  if (clear.length > 2) ctx.walks.push({ points: clear, width: .75, count: 2, speed: .84, loop: stop < 0 });
+  if (use === 'patio') {
+    for (const direction of [outside, outside.clone().negate()]) {
+      const q = mid.clone().addScaledVector(direction, Math.min(1.15, Math.sqrt(body.roof.area) * .23))
+        .addScaledVector(wind, -.45).setY(zero + .25);
+      if (!safe(q, .42)) continue;
+      const bench = box(terrace, q, .51, .47, .98, 'patina', 'Patio seat');
+      bench.rotation.y = Math.atan2(direction.z, -direction.x);
     }
   }
 }

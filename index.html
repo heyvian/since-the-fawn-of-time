@@ -68,6 +68,7 @@
           <div class="fit-study" id="fit-study" hidden></div>
           <div class="settings-tabs" role="tablist" aria-label="Building settings">
             <button type="button" id="tab-form" role="tab" aria-controls="settings-form" aria-selected="true">Form</button>
+            <button type="button" id="tab-envelope" role="tab" aria-controls="settings-envelope" aria-selected="false" tabindex="-1" hidden>Envelope</button>
             <button type="button" id="tab-links" role="tab" aria-controls="settings-links" aria-selected="false" tabindex="-1" hidden>Links</button>
             <button type="button" id="tab-site" role="tab" aria-controls="settings-site" aria-selected="false" tabindex="-1">Site</button>
             <button type="button" id="tab-research" role="tab" aria-controls="settings-research" aria-selected="false" tabindex="-1">Research</button>
@@ -91,6 +92,9 @@
               <h3 id="references-heading">SKETCH REFERENCES</h3>
               <div id="references"></div>
             </section>
+          </div>
+          <div class="sidebar-body" id="settings-envelope" role="tabpanel" aria-labelledby="tab-envelope" hidden>
+            <section class="tab-section" id="envelope-controls"></section>
           </div>
           <div class="sidebar-body" id="settings-links" role="tabpanel" aria-labelledby="tab-links" hidden>
             <section class="tab-section" id="tower-connections">

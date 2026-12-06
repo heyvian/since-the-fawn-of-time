@@ -1,5 +1,5 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { crownForms, glazingStyles, networkPalettes, reliefPatterns, roofUses, sites } from './connections.js';
+import { crownForms, facadeFields, glazingStyles, networkPalettes, printCourses, reliefPatterns, roofUses, sites } from './connections.js';
 import { climateAt, climateControls, climateSource, months } from './climate.js';
 import { researchPrinciples } from './research.js';
 import { shellProfiles, shellSliders } from './shell-study.js';
@@ -217,9 +217,10 @@ function sliderRow(prefix, [key, label, min, max, suffix], values, changed) {
 }
 
 function showSettingsTab(tab, focus = false) {
-  const next = active().preset !== 'tower' && tab === 'links' ? 'form' : tab;
+  const next = active().preset !== 'tower' && ['links', 'envelope'].includes(tab) ? 'form' : tab;
   settingsTab = next;
   $('#tab-links').hidden = active().preset !== 'tower';
+  $('#tab-envelope').hidden = active().preset !== 'tower';
   for (const button of document.querySelectorAll('.settings-tabs [role="tab"]')) {
     const current = button.id === `tab-${next}`;
     button.setAttribute('aria-selected', String(current));
@@ -308,9 +309,15 @@ function renderParameters() {
   const all = specs(iteration);
   const isSite = ([key]) => ['ground', 'approach', 'passageWidth'].includes(key);
   const sliderFor = (spec) => sliderRow('parameter', spec, iteration.params, () => changed(false));
-  $('#parameters').replaceChildren(...all.filter((spec) => !isSite(spec)).map(sliderFor));
+  const massing = all.filter((spec) => !isSite(spec));
+  const basic = new Set(['width', 'depth', 'height', 'towerPitch', 'podiumLevels', 'civicPitch', 'rows', 'rowPitch']);
+  $('#parameters').replaceChildren();
+  inspectorSection($('#parameters'), 'Size and levels', massing.filter(([key]) => basic.has(key)).map(sliderFor), true);
+  const shaping = massing.filter(([key]) => !basic.has(key));
+  if (shaping.length) inspectorSection($('#parameters'), 'Massing deformation', shaping.map(sliderFor), true);
   $('#site-parameters').replaceChildren(...all.filter(isSite).map(sliderFor));
   renderFormBrief(iteration, changed);
+  renderEnvelope(iteration, changed);
   renderSitePlacement(iteration, changed);
   const ground = $('#grounding');
   ground.replaceChildren(...Object.entries(grounding[iteration.preset]).map(([value, label]) => option(value, label)));
@@ -335,6 +342,16 @@ function selectField(id, label, values, selected, onChange) {
   select.onchange = () => onChange(select.value);
   field.append(select);
   return field;
+}
+
+function inspectorSection(host, title, controls, open = false) {
+  const panel = document.createElement('details');
+  panel.className = 'inspector-item property-group';
+  const heading = document.createElement('summary');
+  heading.textContent = title;
+  panel.open = open;
+  panel.append(heading, ...controls);
+  host.append(panel);
 }
 
 function renderFormBrief(iteration, changed) {
@@ -362,48 +379,51 @@ function renderFormBrief(iteration, changed) {
   host.append(selectField('form-language', 'Form language', Object.fromEntries(Object.entries(languages).map(([key, { label }]) => [key, label])),
     p.language, (language) => { p.language = language; describe(); changed(true); }), sources);
   describe();
-  const shells = document.createElement('details');
-  shells.className = 'inspector-item';
-  const shellHeading = document.createElement('summary');
-  shellHeading.textContent = 'Shell geometry';
-  shells.append(shellHeading, selectField('shell-profile', 'Shell section', shellProfiles, p.shellProfile,
-    (value) => { p.shellProfile = value; changed(true); }));
-  for (const spec of shellSliders) shells.append(sliderRow('form-shell', spec, p, () => changed(false)));
-  host.append(shells);
+  inspectorSection(host, 'Shell geometry', [selectField('shell-profile', 'Shell section', shellProfiles, p.shellProfile,
+    (value) => { p.shellProfile = value; changed(true); }), ...shellSliders.map((spec) => sliderRow('form-shell', spec, p, () => changed(false)))]);
   if (!brief) return;
-  const title = document.createElement('h3');
-  title.textContent = brief.heading;
-  title.className = 'critique-heading';
-  host.append(title, selectField('occupancy-scenario', 'Occupancy scenario', brief.choices, p.scenario, (value) => {
+  const question = document.createElement('p');
+  question.className = 'inspector-help';
+  question.textContent = brief.heading;
+  inspectorSection(host, 'Occupancy and critique', [question, selectField('occupancy-scenario', 'Occupancy scenario', brief.choices, p.scenario, (value) => {
     p.scenario = value;
     changed(true);
-  }));
-  for (const spec of brief.settings) host.append(sliderRow('critique', spec, p, () => changed(false)));
-  if (iteration.preset === 'tower') {
-    function study(title, fields) {
-      const panel = document.createElement('details');
-      panel.className = 'inspector-item';
-      const heading = document.createElement('summary');
-      heading.textContent = title;
-      panel.append(heading, ...fields);
-      host.append(panel);
-    }
-    const choose = (key, label, choices) =>
-      selectField(`envelope-${key}`, label, choices, p[key], (value) => { p[key] = value; changed(true); });
-    const tune = (spec) => sliderRow('envelope', spec, p, () => changed(false));
-    study('Façade and glazing', [
-      tune(['claddingRelief', 'Cladding bevel · recess ↔ emboss', -60, 60, 'cm']),
-      choose('claddingPattern', 'Cladding relief pattern', reliefPatterns),
-      tune(['windowRelief', 'Glazing setback · recess ↔ project', -60, 60, 'cm']),
-      choose('windowPattern', 'Glazing relief pattern', reliefPatterns),
-      choose('glazingStyle', 'Glazing and frames', glazingStyles),
-    ]);
-    study('Roof and crown', [
-      choose('roofUse', 'Roof use', roofUses),
-      choose('crownForm', 'Crown form', crownForms),
-      tune(['roofWind', 'Wind screen coverage', 0, 100, '%']),
-    ]);
-  }
+  }), ...brief.settings.map((spec) => sliderRow('critique', spec, p, () => changed(false)))]);
+}
+
+function renderEnvelope(iteration, changed) {
+  const host = $('#envelope-controls');
+  host.replaceChildren();
+  if (iteration.preset !== 'tower') return;
+  const p = iteration.params;
+  const choose = (key, label, choices) =>
+    selectField(`envelope-${key}`, label, choices, p[key], (value) => { p[key] = value; changed(true); });
+  const tune = (spec) => sliderRow('envelope', spec, p, () => changed(false));
+  inspectorSection(host, 'Crown and roof terrace', [
+    choose('crownForm', 'Façade continuation', crownForms),
+    choose('roofUse', 'Roof use', roofUses),
+    tune(['roofGrowth', 'Upper façade spread', 0, 100, '%']),
+    tune(['roofRise', 'Crown rise and fold', 0, 100, '%']),
+    tune(['roofWind', 'Wind screen coverage', 0, 100, '%']),
+  ], true);
+  inspectorSection(host, 'Cladding', [
+    choose('claddingField', 'Cladding cells', facadeFields),
+    tune(['claddingRelief', 'Cladding bevel · recess ↔ emboss', -60, 60, 'cm']),
+    choose('claddingPattern', 'Cladding relief distribution', reliefPatterns),
+    tune(['fieldScale', 'Cell density on façade and bridges', 0, 100, '%']),
+  ], true);
+  inspectorSection(host, 'Glazing', [
+    choose('glazingField', 'Glazing cells', facadeFields),
+    choose('glazingStyle', 'Glazing and frames', glazingStyles),
+    tune(['windowRelief', 'Glazing setback · recess ↔ project', -60, 60, 'cm']),
+    choose('windowPattern', 'Glazing relief distribution', reliefPatterns),
+  ]);
+  inspectorSection(host, 'Printed courses', [
+    tune(['printAmount', 'Bead relief', 0, 100, '%']),
+    choose('printCourse', 'Course height', printCourses),
+    tune(['seamRotation', 'Rotate print seams', -180, 180, '°']),
+    tune(['seamStagger', 'Stagger seams up the façade', 0, 100, '%']),
+  ]);
 }
 
 function renderSitePlacement(iteration, changed) {
@@ -417,6 +437,10 @@ function renderSitePlacement(iteration, changed) {
     host.append(selectField('placement-boundary', 'Cell fit', { fit: 'Fit to registered cell', overhang: 'Test upper-level overhang' },
       iteration.form.boundary, (value) => { iteration.form.boundary = value; changed(true); }));
   }
+  if (iteration.preset === 'tower') inspectorSection(host, 'Tower pair placement', [
+    sliderRow('placement', ['towerPlacement', 'Rotate pair around the courtyard', -180, 180, '°'], iteration.params, () => changed(false)),
+    sliderRow('placement', ['towerSpacing', 'Use available parcel width', 0, 100, '%'], iteration.params, () => changed(false)),
+  ], true);
   const note = document.createElement('p');
   note.className = 'inspector-help';
   note.textContent = 'Network tie-ins and weather directions stay fixed as the building rotates.';
@@ -447,6 +471,9 @@ function renderFitStudy(model) {
     host.append(line, context);
     if (data.towerFit) {
       const report = data.towerFit;
+      const spacing = document.createElement('p');
+      spacing.textContent = `${report.placement.separation.toFixed(1)} m between tower centres · ${report.placement.bearing}° pair bearing`;
+      host.append(spacing);
       if (report.lean.requested) {
         const line = document.createElement('p');
         line.textContent = `${Math.abs(report.lean.degrees).toFixed(1)}° resolved ${report.lean.degrees >= 0 ? 'inward' : 'outward'} lean · ${Math.abs(report.lean.travel.at(-1)).toFixed(1)} m at higher roof`;
