@@ -2,7 +2,7 @@ import { beam, buffer, center, clamp, cubic, group, horizontalDistance, lateral,
 import { portalBreaks, portalPoint } from './portals.js';
 import { hull, inside, makeLanding, sweptCrossings } from './routes.js';
 import { shellArch } from '../shell-study.js';
-import { addCellField, faceWave, printBays } from './envelope.js';
+import { addCellField, faceWave, panelSpan, printBays, printedGlazing } from './envelope.js';
 
 function arcPort(ring, i, width, owner) {
   return makeLanding(ring, i, ring[0].y, width, owner);
@@ -253,16 +253,21 @@ function wrapBridgeFacade(parent, rows, points, facade, allowance) {
   for (const [sign, sill, head, foot] of strips) {
     const side = (i) => lateral(points, i).multiplyScalar(sign);
     const line = (i, index) => rows[i + 1].outer.at(index).clone().addScaledVector(side(i), .046);
-    const spacing = facade.fieldScale > 55 ? 2 : 3;
-    for (let i = portalKeepout; i < span - portalKeepout - 1; i += spacing) {
-      const j = Math.min(span - portalKeepout - 1, i + spacing);
+    const target = Math.min(panelSpan(facade) * .96, 2.85);
+    const end = span - portalKeepout - 1;
+    for (let i = portalKeepout; i < end;) {
+      let j = i + 1;
+      while (j < end && horizontalDistance(points[i], points[j]) < target * .89) j += 1;
+      if (j < end && horizontalDistance(points[j], points[end]) < target * .42) j = end;
       const glazing = [line(i, sill), line(i, head), line(j, head), line(j, sill)];
       const apron = [line(i, foot), line(i, sill), line(j, sill), line(j, foot)];
-      if (glazingField !== 'grid') addCellField(glazing, side(i), glazingField, facade, i, false, add, allowance,
+      if (printAmount > 32) printedGlazing(glazing, side(i), facade, add);
+      else if (glazingField !== 'grid') addCellField(glazing, side(i), glazingField, facade, i, false, add, allowance,
         Math.max(0, facade.windowRelief) / 310);
       if (claddingField !== 'grid') addCellField(apron, side(i), claddingField, facade, i, true, add, allowance,
-        Math.max(0, facade.claddingRelief) / 300, { floor: 0, column: i, count: span });
+        Math.max(0, facade.claddingRelief) / 300, { floor: 0, column: i, count: span, columns: j - i });
       else if (printAmount) printBays(apron, side(i), { ...facade, printAmount: printAmount * .43 }, 0, i, span, add, allowance);
+      i = j;
     }
   }
   for (const i of [0, 1]) {

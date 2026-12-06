@@ -94,7 +94,7 @@ function trimAtGrade(ring, delta, threshold) {
   });
 }
 
-function deckDifference(outline, matching) {
+function deckDifference(outline, matching, platform) {
   const toGrid = (ring) => ring.map(([x, z]) => ({ X: Math.round(x * 1e5), Y: Math.round(z * 1e5) }));
   const clipper = new clipping.Clipper(clipping.Clipper.ioStrictlySimple | clipping.Clipper.ioPreserveCollinear);
   clipper.AddPath(toGrid(outline), clipping.PolyType.ptSubject, true);
@@ -102,6 +102,13 @@ function deckDifference(outline, matching) {
     const path = toGrid(ring);
     if (!clipping.Clipper.Orientation(path)) path.reverse();
     clipper.AddPath(path, clipping.PolyType.ptClip, true);
+  }
+  if (platform) {
+    for (const [ring, hole] of platform) {
+      const path = toGrid(ring);
+      if (clipping.Clipper.Orientation(path) === hole) path.reverse();
+      clipper.AddPath(path, clipping.PolyType.ptClip, true);
+    }
   }
   const result = new clipping.PolyTree();
   clipper.Execute(clipping.ClipType.ctDifference, result, clipping.PolyFillType.pftNonZero, clipping.PolyFillType.pftNonZero);
@@ -198,12 +205,27 @@ function separatePointContacts(cap, vertices, levels) {
 }
 
 export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
-  const { points } = route;
+  const entry = route.through ? undefined : route.entry;
+  let points = route.points;
+  let platform;
+  if (entry?.deck) {
+    const deck = entry.deck;
+    const intrusion = Math.min(1.4, route.width * .24 + .37);
+    points = [...route.points, entry.point.clone().addScaledVector(entry.normal, -intrusion)];
+    if (deck.cut?.length) {
+      const first = deck.cut.at(-1) + 1;
+      const indices = Array.from({ length: deck.outer.length + 1 - deck.cut.length }, (_, i) => (first + i) % deck.outer.length);
+      platform = [[indices.map((i) => plan(deck.outer[i])).concat([...indices].reverse().map((i) => plan(deck.inner[i]))), false]];
+    } else platform = [[deck.outer.map(plan), false], [deck.inner.map(plan), true]];
+  } else if (entry?.portal) {
+    points = [...route.points, entry.point.clone().addScaledVector(entry.normal, -.27)];
+  }
   const last = points.length - 1;
   const ports = [route.start, route.outlet].filter(Boolean);
   const onSurvey = ctx.districtSurface;
   const sections = points.map((q, i) => {
-    const normal = lateral(points, i);
+    const normal = i === last && entry ? entry.tangent.clone().multiplyScalar(Math.sign(entry.tangent.dot(lateral(points, i))) || 1)
+      : lateral(points, i);
     const w = widthAt(i / last);
     const distance = Math.min(...ports.map((port) => horizontalDistance(q, port)));
     const rollIn = route.source.registered && distance < 4.8 && onSurvey(q)
@@ -245,7 +267,8 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
       const atGrade = trimAtGrade(trimAtGrade(face.ring, delta, nearby), (q) => -delta(q), nearby);
       if (atGrade.length >= 3) matching.push(atGrade);
     }
-    const rings = matching.length ? deckDifference(outline, matching) : [[outline]];
+    const landing = platform && horizontalDistance(points[i], entry.point) < Math.max(8, route.width * 1.2) ? platform : undefined;
+    const rings = matching.length || landing ? deckDifference(outline, matching, landing) : [[outline]];
     for (const polygon of rings) {
       const paths = polygon.map((ring) => {
         const closed = ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1];
@@ -307,6 +330,7 @@ export function buildJunctionDeck(parent, route, widthAt, depth, finish, ctx) {
     if (height) paving.push({ height, bounds: extent(tri.map(plan)), tier: route.tier });
   }
   route.walkSurface = surfaceLookup(paving);
+  if (platform) route.landingFace = entry.point.toArray();
   route.pavement = fragments;
   const junctions = seams.map((seam, i) => {
     if (!seam.length) return undefined;

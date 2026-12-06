@@ -83,7 +83,9 @@ export function summariseBuildRoute(result) {
   const lining = result.headroom === null ? '' : ` · Lining headroom ${result.headroom.toFixed(1)} m`;
   const decision = result.requestedCrossing === 'tunnel' && result.crossing !== 'tunnel'
     ? ' Required tunnel cover did not fit, so the surface connection remains.' : '';
-  return `${Math.round(result.length)} m run · Max sampled grade ${grade}%${lining}.${overhead}${decision}`;
+  const bearings = result.bearings?.count ? ` ${result.bearings.count} clear bearing stations.` : '';
+  const span = result.bearings?.skipped ? ` ${result.bearings.skipped} proposed bearing locations need a longer span or a different support.` : '';
+  return `${Math.round(result.length)} m run · Max sampled grade ${grade}%${lining}.${overhead}${decision}${bearings}${span}`;
 }
 
 export function renderBuildReadout(data) {

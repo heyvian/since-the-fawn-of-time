@@ -7,6 +7,8 @@ import { routeDefaults, towerLinkDefaults } from '../connections.js';
 import { siteCells } from '../design/cells.js';
 import { districtRoutes } from '../design/district-routes.js';
 import { buildJunctionDeck, districtSurface } from '../design/deck-junctions.js';
+import { addCellField, printTowerBands } from '../design/envelope.js';
+import { supportClears } from '../design/supports.js';
 import { inCell } from '../design/site.js';
 import { point } from '../design/geometry.js';
 import { gradeProfile, publicGradeLimit, routeMetrics } from '../design/routes.js';
@@ -313,6 +315,57 @@ test('paving trims at the surveyed at-grade seam and continues beneath a separat
   }
   assert.ok([...edges.values()].every((count) => count === 2));
   disposeModel(host);
+});
+
+test('rotated tower pairs keep the courtyard centre while crown and cladding choices reach terraces and galleries', () => {
+  const source = iteration('tower');
+  const baseline = buildModel(source);
+  const study = { ...source, params: { ...source.params, towerPlacement: 85, towerSpacing: 100, crownForm: 'cap',
+    roofGrowth: 100, roofUse: 'patio', glazingField: 'branching', claddingField: 'warped', printAmount: 70, seamRotation: 35 } };
+  const developed = buildModel(study);
+  const previous = baseline.userData.towerFit;
+  const result = developed.userData.towerFit;
+  assert.deepEqual(result.placement.pivot, previous.placement.pivot);
+  assert.ok(result.placement.separation > previous.placement.separation + 5);
+  assert.ok(result.roofs.every(({ projection, added }) => projection > .30 && added > 5));
+  assert.ok(developed.userData.sitePlan.courtyard);
+  for (const name of ['Crown canopy', 'Roof patio', 'Shared façade glazing field', 'Cellular railing screen']) {
+    assert.ok(developed.getObjectByName(name), name);
+  }
+  for (const path of developed.userData.sitePlan.paths) assert.deepEqual(path.port, surveyFor('tower').tiers[path.tier].port);
+  const stand = developed.getObjectByName('People for scale').children[0];
+  assert.equal(stand.getObjectByName('Stride'), undefined);
+  assert.ok(stand.getObjectByName('Movement blur'));
+  disposeModel(baseline);
+  disposeModel(developed);
+});
+
+test('physical façade sizing merges tiny panes and the print study supports up to ten beads per floor', () => {
+  const glazing = (width, fieldScale) => {
+    let panes = 0;
+    addCellField([point(0, 0, 0), point(0, 3, 0), point(width, 3, 0), point(width, 0, 0)],
+      point(0, 0, -1), 'warped', { fieldScale }, 1, false, (_, type) => { if (type === 1) panes += 1; }, () => true);
+    return panes;
+  };
+  assert.equal(glazing(.12, 100), 1);
+  assert.ok(glazing(5, 100) > glazing(5, 0) * 2);
+  const ring = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
+  const body = { key: 'tower', rings: [0, 3.6, 7.2].map((y) => ring.map(([x, z]) => point(x, y, z))) };
+  const elements = (beadsPerFloor) => {
+    const model = new Group();
+    printTowerBands(model, body, { ...presets.tower.defaults, printAmount: 90, beadsPerFloor }, [], () => true);
+    const count = model.getObjectByName('Rounded extruded clay beads').geometry.attributes.position.count;
+    disposeModel(model);
+    return count;
+  };
+  assert.ok(elements(10) > elements(1) * 4);
+});
+
+test('bearing clearance checks the span between the footing and attachment', () => {
+  const ctx = { obstacles: [], routes: [{ points: [point(-4, 3, 0), point(4, 3, 0)], width: 3 }] };
+  assert.equal(supportClears(point(0, 0, 0), point(0, 7, 0), .33, ctx), false);
+  assert.equal(supportClears(point(0, 0, 3), point(0, 7, 3), .33, ctx), true);
+  assert.equal(supportClears(point(0, 0, 3), point(0, 7, -2), .33, ctx), false);
 });
 
 test('finish changes preserve mesh positions and restore the clay model', () => {

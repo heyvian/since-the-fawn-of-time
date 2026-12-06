@@ -1,9 +1,10 @@
-import { MeshBasicMaterial, SphereGeometry } from '../vendor/three.js';
-import { beam, clamp, group, horizontalDistance, mesh, point, solid, tangent } from './geometry.js';
+import { MeshBasicMaterial } from '../vendor/three.js';
+import { clamp, group, horizontalDistance, mesh, point, solid, tangent } from './geometry.js';
 import { matchedWalk } from './deck-junctions.js';
 
 const colours = ['#713a4b', '#386573', '#ad6946'].map((color) => new MeshBasicMaterial({ color }));
-const head = new SphereGeometry(.104, 8, 6);
+const veils = colours.map(({ color }) => [.16, .075].map((opacity) =>
+  new MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false })));
 const clothed = (part, colour) => {
   part.material = colour;
   part.userData.previewContext = true;
@@ -12,25 +13,23 @@ const clothed = (part, colour) => {
   return part;
 };
 
-function figure(parent, colour, stride) {
-  const body = group(parent, '1.70 m scale figure');
-  const panels = [[.67, .136, .085, -.03], [.93, .115, .095, -.06],
-    [1.30, .229, .105, .035], [1.45, .104, .078, .088]].map(([y, x, z, sweep]) => [
-    point(-x, y, sweep), point(-x * .52, y, -z + sweep), point(x * .55, y, -z + sweep),
-    point(x, y, sweep), point(x * .54, y, z + sweep), point(-x * .52, y, z + sweep),
+function figure(parent, index, sweep) {
+  const body = group(parent, '1.70 m abstract scale figure');
+  const profiles = [[0, .115, .076, -.08], [.19, .149, .083, -.06], [.70, .078, .074, -.05],
+    [1.16, .209, .104, .045], [1.42, .154, .091, .09], [1.63, .077, .064, .06], [1.70, .024, .026, .03]];
+  const panels = profiles.map(([y, x, z, drift]) => [
+    point(-x, y, drift * sweep), point(-x * .50, y, -z + drift * sweep), point(x * .60, y, -z + drift * sweep),
+    point(x, y, drift * sweep), point(x * .54, y, z + drift * sweep), point(-x * .52, y, z + drift * sweep),
   ]);
-  clothed(solid(body, panels, 'clay', 'Folded figure silhouette'), colour);
-  const scalp = clothed(mesh(body, head, 'clay', 'Head'), colour);
-  scalp.position.set(.026, 1.596, .079);
-  scalp.userData.sharedGeometry = true;
-  const legs = [];
-  for (const sign of [-1, 1]) {
-    const pivot = group(body, 'Stride');
-    pivot.position.set(sign * .085, .76, -.026);
-    clothed(beam(pivot, point(0, 0, 0), point(sign * .023, -.735, sign * stride * .12), .091, 'shade', 'Tapered leg', 5), colour);
-    legs.push(pivot);
-  }
-  return { body, legs };
+  const shape = clothed(solid(body, panels, 'clay', 'Sculpted scale silhouette'), colours[index]);
+  const ghosts = veils[index].map((veil, i) => {
+    const trace = clothed(mesh(body, shape.geometry, 'clay', 'Movement blur'), veil);
+    trace.userData.sharedGeometry = true;
+    trace.position.z = -(i + 1) * .14;
+    trace.visible = false;
+    return trace;
+  });
+  return { body, ghosts };
 }
 
 function districtApproach(points, sample) {
@@ -122,15 +121,14 @@ export function renderOccupants(parent, walks) {
     if (measure.length < 1.4) continue;
     const count = walk.count ?? 2;
     for (let i = 0; i < count; i += 1) {
-      const colour = colours[agents.length % colours.length];
-      const agent = prepareAgent(walk, i, count, figure(host, colour, i % 2 ? -1 : 1), measure);
+      const agent = prepareAgent(walk, i, count, figure(host, agents.length % colours.length, i % 2 ? -1 : 1), measure);
       agent.body.userData.destination = walk.hold?.kind ?? 'through movement';
       agents.push(agent);
     }
   }
   function move(seconds) {
     for (const agent of agents) {
-      const { body, legs, points, cumulative, length, sample, width, lane, speed, leg, wander, stagger, hold, dwell, loop, i, count } = agent;
+      const { body, ghosts, points, cumulative, length, sample, width, lane, speed, leg, wander, stagger, hold, dwell, loop, i, count } = agent;
       const progress = (seconds + stagger) % wander;
       const standing = !loop && progress >= leg && progress < leg + dwell;
       const returning = !loop && progress >= leg + dwell;
@@ -152,9 +150,7 @@ export function renderOccupants(parent, walks) {
       if (sideDeck || deck) center.y = (sideDeck ?? deck).y + .009;
       const heading = standing && hold?.facing ? direction.clone().lerp(hold.facing.clone().sub(center).setY(0).normalize(), rest) : direction;
       body.rotation.y = Math.atan2(heading.x, heading.z) + (returning ? Math.PI : 0);
-      const pace = standing || endReached ? 0 : Math.sin(distance * Math.PI * 2 / .72) * .34;
-      legs[0].rotation.x = pace;
-      legs[1].rotation.x = -pace;
+      for (const ghost of ghosts) ghost.visible = seconds > 0 && !standing && !endReached;
       body.userData.activity = standing ? hold.kind : 'walking';
     }
   }

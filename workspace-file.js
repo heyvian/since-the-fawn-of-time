@@ -1,7 +1,7 @@
 import { maxReferenceBytes } from './assets.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
-import { bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses,
+import { beadsFor, bridgeLayouts, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, printCourses,
   reliefPatterns, roofUses, routeDefaults, routeForms, routeLandings, routePatterns, routeStudyDefaults,
   routeUses, sites, tiers, towerLinkDefaults, towerPrograms, towerStudyDefaults } from './connections.js';
 import { critique, formDetails, grounding, importedDefaults } from './design/catalog.js';
@@ -111,6 +111,7 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !number(newParams.roofGrowth, 0, 100) || !number(newParams.roofRise, 0, 100)
     || !choice(newParams.claddingField, facadeFields) || !choice(newParams.glazingField, facadeFields)
     || !number(newParams.fieldScale, 0, 100) || !number(newParams.printAmount, 0, 100) || !choice(newParams.printCourse, printCourses)
+    || !(beadsFor(params) === .5 || Number.isInteger(beadsFor(params)) && number(beadsFor(params), 1, 10))
     || !number(newParams.seamRotation, -180, 180) || !number(newParams.seamStagger, 0, 100)
     || !object(connections) || Object.keys(connections).length !== 2
     || !settingsMatch({ ...connections, sky: { layout: 'parallel', ...connections.sky } }, defaults.connections)
@@ -212,7 +213,8 @@ export function copyWorkspace({ workspace, files }, newId) {
     const iterations = new Map(building.iterations.map((iteration) => [iteration.id, {
       ...iteration, id: newId(), modelId: referenceId(iteration.modelId),
       ...(building.preset !== 'imported' ? { params: { ...shellDefaults,
-        ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...iteration.params } } : {}),
+        ...(building.preset === 'tower' ? towerStudyDefaults : {}), ...iteration.params,
+        ...(building.preset === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}) } } : {}),
       form: { palette: 'maya', ...iteration.form },
       routes: Object.fromEntries(Object.entries(iteration.routes).map(([tier, route]) => [tier, { ...routeStudyDefaults, ...route }])),
       ...(building.preset === 'tower' ? {

@@ -47,7 +47,7 @@ function entrance(parent, route, routes, ctx, finish) {
   const height = family === 'lobby' ? 3.75 + (variation % 3) * .35 : 3.0 + (variation % 4) * .25;
   const stations = Array.from({ length: 9 }, (_, i) => {
     const t = i / 8;
-    const axis = q.clone().addScaledVector(normal, .24 + length * t);
+    const axis = q.clone().addScaledVector(normal, (end.deck ? .03 : .24) + length * t);
     const path = route.branch?.points ?? route.points;
     const nearest = path.reduce((a, b) => horizontalDistance(a, axis) <= horizontalDistance(b, axis) ? a : b);
     axis.y = Math.abs(nearest.y - q.y) < .75 ? nearest.y : q.y;
@@ -64,7 +64,7 @@ function entrance(parent, route, routes, ctx, finish) {
     return;
   }
   const host = group(parent, entranceForms[family]);
-  if (end.landing === 'ground' || end.landing === 'balcony' || family === 'terrace') {
+  if (!end.deck && (end.landing === 'ground' || family === 'terrace')) {
     for (const sign of [-1, 1]) {
       const strip = stations.map((station) => edge(station, sign).addScaledVector(across, sign * .10));
       deck(host, strip, (t) => .72 + .45 * t, .21, finish, 'Entrance paving shoulder');

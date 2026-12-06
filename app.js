@@ -1,5 +1,5 @@
 import { buildModel, customForm, disposeModel, formDetails, grounding, importedDefaults, parameterSpecs, parseModel, presets } from './models.js';
-import { crownForms, facadeFields, glazingStyles, networkPalettes, printCourses, reliefPatterns, roofUses, sites } from './connections.js';
+import { beadOptions, beadsFor, crownForms, facadeFields, glazingStyles, networkPalettes, reliefPatterns, roofUses, sites } from './connections.js';
 import { climateAt, climateControls, climateSource, months } from './climate.js';
 import { researchPrinciples } from './research.js';
 import { shellProfiles, shellSliders } from './shell-study.js';
@@ -82,7 +82,8 @@ function loadState() {
             iteration.activeMaterial ??= iteration.materialStudies[0].id;
             const build = buildDefaults();
             iteration.build = { ...build, ...iteration.build, crossings: { ...build.crossings, ...iteration.build?.crossings } };
-            iteration.params = { ...defaults.params, ...iteration.params };
+            iteration.params = { ...defaults.params, ...iteration.params,
+              ...(preset === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}) };
             iteration.climate = { ...defaults.climate, ...iteration.climate };
             iteration.research = { ...defaults.research, ...iteration.research };
             iteration.form = { ...defaults.form, ...iteration.form };
@@ -410,7 +411,7 @@ function renderEnvelope(iteration, changed) {
     choose('claddingField', 'Cladding cells', facadeFields),
     tune(['claddingRelief', 'Cladding bevel · recess ↔ emboss', -60, 60, 'cm']),
     choose('claddingPattern', 'Cladding relief distribution', reliefPatterns),
-    tune(['fieldScale', 'Cell density on façade and bridges', 0, 100, '%']),
+    tune(['fieldScale', 'Panel size · large to small', 0, 100, '%']),
   ], true);
   inspectorSection(host, 'Glazing', [
     choose('glazingField', 'Glazing cells', facadeFields),
@@ -420,7 +421,8 @@ function renderEnvelope(iteration, changed) {
   ]);
   inspectorSection(host, 'Printed courses', [
     tune(['printAmount', 'Bead relief', 0, 100, '%']),
-    choose('printCourse', 'Course height', printCourses),
+    selectField('envelope-beadsPerFloor', 'Beads per floor', beadOptions, beadsFor(p) === .5 ? '.5' : String(beadsFor(p)),
+      (value) => { p.beadsPerFloor = Number(value); changed(true); }),
     tune(['seamRotation', 'Rotate print seams', -180, 180, '°']),
     tune(['seamStagger', 'Stagger seams up the façade', 0, 100, '%']),
   ]);

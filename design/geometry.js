@@ -8,6 +8,7 @@ const finishes = {
   ice: ['#b6d9de', .55], patina: ['#987b62', .79],
   poolBlue: ['#1c91bb', .33], laneBlue: ['#244b85', .51], rinkRed: ['#983f50', .59],
   marketCanvas: ['#a69e90', .82], marketCanvasAlt: ['#bcb2a1', .80],
+  printBead: ['#e4dac7', .82],
   contextGround: ['#e6e3d8', .91], contextPath: ['#c9c7bc', .93], contextBlock: ['#d4d0c6', .92],
   contextPark: ['#c9cec1', .97], river: ['#bdcdd0', .6],
   contextHigh: ['#c0c7ca', .86], contextModerate: ['#c7cfca', .9], contextLow: ['#d1d6c9', .94],

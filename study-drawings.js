@@ -1,4 +1,4 @@
-import { bridgeLayouts, courtyardPrograms, entranceForms, networkColour, roofUses, crownForms, routeForms,
+import { beadOptions, beadsFor, bridgeLayouts, courtyardPrograms, entranceForms, facadeFields, networkColour, roofUses, crownForms, routeForms,
   routeLandings, routePatterns, routeUses, tiers } from './connections.js';
 import { paintDeckPlan } from './connection-controls.js';
 import { climateAt, months } from './climate.js';
@@ -44,6 +44,10 @@ function annotationList(iteration, baseline, mode, model) {
     notes.push(['Bridge layout', bridgeLayouts[data.towerFit.bridgeLayout]]);
     if (p.roofUse) notes.push([roofUses[p.roofUse], `${crownForms[p.crownForm]}.${p.roofUse !== 'plain'
       ? ` Clear windward panels protect the roof edge at ${p.roofWind}% coverage preference.` : ''}`]);
+    const placement = data.towerFit.placement;
+    notes.push(['Parcel-shaped terraces and tower rotation', `${placement.separation.toFixed(1)} m between tower centres at a ${placement.bearing}° pair bearing. The pair turns around the fixed site centre while the terrace edges follow the surveyed cell.`]);
+    notes.push(['Envelope fabrication study', `${facadeFields[p.claddingField]} cladding and ${facadeFields[p.glazingField].toLowerCase()} glazing continue onto the galleries. ${p.printAmount
+      ? `${beadOptions[beadsFor(p) === .5 ? '.5' : String(beadsFor(p))]} · print seam bearing ${p.seamRotation}° with ${p.seamStagger}% stagger.` : 'The cellular layouts are geometry studies for the skin and its joints.'}`]);
     if (spans.filter(({ type }) => type === 'sky').length < requested) notes.push(['Bridge fit', 'Some requested crossings could not find compatible bearings and clear the towers. Only fitted galleries appear.']);
     for (const span of spans) notes.push([span.type === 'roof' ? 'Level roof transfer' : `Fitted sky gallery · level ${span.floor}`,
       `${span.openSpan.toFixed(1)} m between bearings, ${span.width.toFixed(1)} m deck and ${span.curvature.toFixed(1)} m departure from the straight chord. The glazed enclosure fits the façade openings.${span.type === 'roof' ? ' A glazed door closes the terrace end.' : ''}`]);
@@ -148,7 +152,7 @@ function drawingLabels(card, type, cut) {
     markers.push({ number: markers.length + 1, label, detail, at: at && (cut === undefined || at[2] <= cut) ? at : null, color });
   };
   const part = (name, label, detail) => {
-    const object = model.getObjectByName(name);
+    const object = typeof name === 'string' ? model.getObjectByName(name) : name;
     if (!object) return;
     const bounds = new Box3().setFromObject(object);
     if (bounds.isEmpty()) return;
@@ -179,6 +183,9 @@ function drawingLabels(card, type, cut) {
       .filter(({ sectors }) => sectors).length} podium levels open toward the court.`, [court.x, data.design.grade + .30, court.z]);
     const sky = spans.find(({ type }) => type === 'sky');
     if (sky) part(`Sky gallery 1 · level ${sky.floor}`, 'Gallery as envelope extension', `The enclosure spans ${metres(sky.openSpan)} between matching level ${sky.floor} landings with a ${metres(sky.width)} deck. Floor-to-floor height ${metres(pitch)}.`);
+    const roof = data.towerFit.roofs.at(-1);
+    if (roof.added > .25) part(model.getObjectByName('East blade tower')?.getObjectByName('Façade-grown crown'),
+      'Roof grown from the façade', `The upper shell projects ${metres(roof.projection)} and adds ${roof.added.toFixed(1)} m² at the roof, for about ${roof.area.toFixed(1)} m² of terrace footprint.`);
   } else if (data.casinoFit) {
     const f = data.casinoFit;
     part('Public exhibition deck', 'Invitation to linger', `The exhibition landing is approximately ${metres(f.exhibitionWidth)} wide. Passersby can approach the changing programme from the lower public route.`);

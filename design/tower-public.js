@@ -144,10 +144,11 @@ export function courtyardPlan(p, ctx, blades, court) {
   const area = ctx.iteration.courtyard.area / 68;
   const requested = { width: Math.max(3.5, p.width * .26 * Math.sqrt(area)),
     depth: Math.max(4.5, p.depth * .64 * Math.sqrt(area)) };
-  for (const scale of [1, .86, .71, .59, .46]) {
-    for (const x of [0, -.055, .055]) {
-      const width = requested.width * scale, depth = requested.depth * scale;
-      const yard = { x: x * p.width, z: .045 * p.depth, width, depth, use };
+  const fits = [[1, 1], [.94, .86], [.84, 1], [.86, .74], [.71, .68], [.60, .55], [.47, .45], [.40, .35], [.32, .25]];
+  for (const x of [0, -.055, .055]) {
+    for (const [wide, long] of fits) {
+      const width = Math.max(2.35, requested.width * wide), depth = Math.max(2.65, requested.depth * long);
+      const yard = { x: x * p.width, z: .026 * ctx.dimensions[1], width, depth, use };
       const margin = water ? .79 : .45;
       const ring = roundedPlan(width + margin * 2, depth + margin * 2, water ? .90 : 1.07)
         .map(([a, b]) => ctx.pose(point(a + yard.x, court.y, b + yard.z)));
@@ -238,7 +239,9 @@ export function renderCourtyard(parent, study, ctx) {
 export function growRoofShoulders(pair, p, ctx) {
   const outward = center(pair[1].rings[0]).sub(center(pair[0].rings[0])).setY(0).normalize();
   const wind = ctx.environment.wind;
-  const strength = { blade: 0, ribbon: .58, shell: .66, visor: 1, split: .48 }[p.crownForm];
+  const strength = { blade: 0, ribbon: .58, shell: .66, visor: 1, cap: 1.30, split: .48 }[p.crownForm];
+  const margin = .72 + p.ground * .0048;
+  const allowed = (q) => ctx.groundAllowance(q, margin) || (ctx.overhang && ctx.envelopeAllowance(q));
   for (const [index, body] of pair.entries()) {
     const top = body.rings.length - 1;
     const other = pair[1 - index];
@@ -248,32 +251,47 @@ export function growRoofShoulders(pair, p, ctx) {
     if (!requested) { body.roof = { projection: 0, area: baseArea, added: 0 }; continue; }
     const direction = outward.clone().multiplyScalar(body.side).addScaledVector(wind, -.86).normalize();
     const levels = body.rings.slice(-4);
-    for (let i = 1; i < levels.length; i += 1) {
+    let terraceFactors = ring.map(() => 1);
+    for (let i = levels.length - 1; i >= 1; i -= 1) {
       const rim = levels[i];
       const reference = top - levels.length + i + 1;
       const core = center(rim);
       const opposing = other.rings[reference] ?? [];
       const bound = opposing.length ? Math.max(...opposing.map((q) => q.dot(direction))) : -Infinity;
-      const expand = (factor) => rim.map((q) => {
+      const far = Math.max(...opposing.map((v) => v.dot(outward) * body.side));
+      const spring = (i / (levels.length - 1)) ** (p.crownForm === 'cap' ? 2.35 : 1.65);
+      const vectors = rim.map((q) => {
         const radial = q.clone().sub(core).setY(0).normalize();
-        const bias = .20 + .80 * Math.max(0, radial.dot(direction)) ** 1.7;
-        return q.clone().addScaledVector(radial, bias * requested * factor * smooth(i / (levels.length - 1)));
+        const bias = p.crownForm === 'cap' ? .69 + .31 * Math.max(0, radial.dot(direction))
+          : .25 + .75 * Math.max(0, radial.dot(direction)) ** 1.7;
+        return radial.multiplyScalar(bias * requested * spring);
       });
-      const fits = (shape) => shape.every((q, j) => {
-        const next = shape[(j + 1) % shape.length];
-        return [q, q.clone().lerp(next, .50)].every(ctx.envelopeAllowance)
-          && (q.dot(direction) > bound + 3.95 || q.dot(outward) * body.side
-            > Math.max(...opposing.map((v) => v.dot(outward) * body.side)) + 3.95);
+      const clear = (q) => allowed(q) && (q.dot(direction) > bound + 3.95 || q.dot(outward) * body.side > far + 3.95);
+      let factors = rim.map((q, j) => {
+        let lo = 0, hi = terraceFactors[j];
+        for (let attempt = 0; attempt < 7; attempt += 1) {
+          const trial = (lo + hi) / 2;
+          if (clear(q.clone().addScaledVector(vectors[j], trial))) lo = trial;
+          else hi = trial;
+        }
+        return lo;
       });
-      let lo = 0, hi = 1;
-      for (let j = 0; j < 8; j += 1) {
-        const factor = (lo + hi) / 2;
-        if (fits(expand(factor))) lo = factor;
-        else hi = factor;
+      factors = factors.map((n, j) => Math.min(n, n * .44 + .28 * (factors[(j + rim.length - 1) % rim.length] + factors[(j + 1) % rim.length])));
+      const expand = () => rim.map((q, j) => q.clone().addScaledVector(vectors[j], factors[j]));
+      for (let pass = 0; pass < 3; pass += 1) {
+        const outline = expand();
+        for (let j = 0; j < outline.length; j += 1) {
+          const next = (j + 1) % outline.length;
+          if (allowed(outline[j].clone().lerp(outline[next], .5))) continue;
+          const factor = pass === 2 ? 0 : .45;
+          factors[j] *= factor;
+          factors[next] *= factor;
+        }
       }
-      const built = expand(lo);
+      const built = expand();
       body.rings[reference] = built;
       if (reference === top) {
+        terraceFactors = factors;
         const projection = Math.max(...built.map((q, j) => horizontalDistance(q, ring[j])));
         const actual = area(built);
         body.roof = { requested, projection, area: actual, added: Math.max(0, actual - baseArea) };
@@ -291,7 +309,7 @@ export function renderRoof(parent, body, p, ctx, door) {
   const featureSide = wind.clone().addScaledVector(outside, .50).normalize();
   const glass = group(parent, 'Windward clear-view roof screens');
   const crown = group(parent, 'Façade-grown crown');
-  const use = p.crownForm === 'visor' && p.roofUse === 'plain' ? 'patio' : p.roofUse;
+  const use = ['visor', 'cap'].includes(p.crownForm) && p.roofUse === 'plain' ? 'patio' : p.roofUse;
   const safe = (q, clearance = 1) => !door || horizontalDistance(q, door.point) > door.width * .55 + clearance;
   const screening = clamp(p.roofWind / 100 * .76 + ctx.environment.settings.wind / 100 * .35, 0, 1);
   const rise = .3 + p.roofRise / 100 * 2.9;
@@ -306,7 +324,7 @@ export function renderRoof(parent, body, p, ctx, door) {
     const beat = faceWave(p, fraction, 1, rhythm);
     const lift = {
       blade: .26 + .28 * fold, ribbon: .16 + .73 * fold ** 1.5,
-      shell: .14 + 1.18 * fold ** 2, visor: .12 + .66 * fold ** 2,
+      shell: .14 + 1.18 * fold ** 2, visor: .12 + .66 * fold ** 2, cap: .08 + .29 * fold ** 2,
       split: .09 + .86 * side ** 3,
     }[p.crownForm];
     const top = 1.08 + rise * lift * (.81 + beat * .32) + p.contextEcho / 100 * fold ** 3 * .38;

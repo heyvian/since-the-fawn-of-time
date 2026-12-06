@@ -1,5 +1,5 @@
 import { Box3, Group, Raycaster, Vector3 } from '../vendor/three.js';
-import { courtyardUse } from '../connections.js';
+import { beadsFor, courtyardUse } from '../connections.js';
 import { buildDefaults } from '../build-study.js';
 import { researchDefaults } from '../research.js';
 import { shellFor } from '../shell-study.js';
@@ -68,6 +68,7 @@ export function generate(iteration, imported, detailing) {
   const research = { ...researchDefaults, ...iteration.research };
   const params = {
     ...values,
+    ...(type === 'tower' ? { beadsPerFloor: beadsFor(iteration.params) } : {}),
     fluidity: clamp(values.fluidity + (research.flow - 40) * .4, 0, 100),
     aperture: clamp((values.aperture ?? 48) + (research.threshold - 40) * .53, 0, 100),
     overlook: clamp((values.overlook ?? 62) + (research.encounter - 35) * .48, 0, 100),
@@ -176,6 +177,7 @@ export function generate(iteration, imported, detailing) {
     crossing: route.tunnel ? 'tunnel' : route.choice === 'elevated' ? 'elevated' : 'original',
     headroom: route.tunnel ? detail.headroom / 10 : null, failure: route.failure,
     requestedCrossing: route.choice, clearanceTarget: detail?.headroom / 10 || null,
+    bearings: route.bearingStudy,
   }));
   return root;
 }

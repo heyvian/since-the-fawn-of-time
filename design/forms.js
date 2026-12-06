@@ -10,7 +10,9 @@ import { courtyardPlan, fitTowerPlacement, growRoofShoulders, leanTowers, parcel
 import { climateProfile } from './environment.js';
 import { renderMarketStall } from './route-programme.js';
 import { shellArch } from '../shell-study.js';
-import { addCellField, printBays } from './envelope.js';
+import { addCellField, panelSpan, printBays, printedGlazing, printTowerBands, wallIsOpaque } from './envelope.js';
+import { guardBand, segmentedGuards } from './guard-bands.js';
+import { supportClears } from './supports.js';
 
 function ringProfile({ width, depth, y, t = 0, p, dx = 0, dz = 0, angle = 0, reverse = 1, lift = 0, scale = 1 }) {
   const form = languages[p.language] ?? languages.ribbon;
@@ -79,13 +81,12 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
   const surface = [[], []];
   const faces = [[], []];
   const centers = layers.map(center);
-  const wraps = p.language === 'folded' ? .12 : .19;
   function add(quad, type) {
     const offset = surface[type].length / 3;
     surface[type].push(...quad.flatMap((q) => q.toArray()));
     for (let i = 1; i < quad.length - 1; i += 1) faces[type].push(offset, offset + i, offset + i + 1);
   }
-  function shapedPanel(quad, normal, floor, j, cladding, t) {
+  function shapedPanel(quad, normal, floor, j, cladding, t, columns) {
     const pattern = cladding ? p.claddingPattern : p.windowPattern;
     const strength = pattern === 'top' ? mix(.16, 1, t) : pattern === 'bottom' ? mix(1, .16, t)
       : pattern === 'random' ? .10 + .90 * (((floor * 131 + j * 73 + floor * j * 17) % 97) / 96) : 1;
@@ -95,13 +96,15 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
     const framed = !cladding && p.glazingStyle === 'framed';
     const full = !cladding && p.glazingStyle === 'full';
     const field = cladding ? p.claddingField : p.glazingField;
+    if (!cladding && p.printAmount > 32) return printedGlazing(quad, normal, p, add);
     if (cladding && p.printAmount && (!field || field === 'grid')) {
-      printBays(quad, normal, p, floor, j, count, add, ctx.envelopeAllowance);
+      printBays(quad, normal, { ...p, printAmount: p.printAmount * .30 }, floor, j, count, add, ctx.envelopeAllowance);
       return quad;
     }
     if (field && field !== 'grid') {
-      addCellField(quad, normal, field, p, (floor * 11 + j * 7) % 31, cladding, add,
-        ctx.envelopeAllowance, relief / 100 * strength * .65, cladding ? { floor, column: j, count } : undefined);
+      const skin = p.printAmount ? { ...p, printAmount: p.printAmount * .30 } : p;
+      addCellField(quad, normal, field, skin, (floor * 11 + j * 7) % 31, cladding, add,
+        ctx.envelopeAllowance, relief / 100 * strength * .65, cladding ? { floor, column: j, count, columns } : undefined);
       return quad;
     }
     if (!depth && !framed) {
@@ -128,17 +131,11 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
     const next = layers[floor + 1];
     const entries = apertures.filter((door) => Math.abs(door.point.y - row[0].y) < .14);
     const openings = entries.flatMap(({ portal }) => portal ? [portal] : []);
-    for (let j = 0; j < count; j += 1) {
+    const bays = Array.from({ length: count }, (_, j) => {
       const k = (j + 1) % count;
       const mid = row[j].clone().lerp(row[k], .5);
       const cleared = entries.some((door) => !door.portal && horizontalDistance(door.point, mid) < door.width * .65);
-      if (cleared) continue;
-      const az = j / count;
-      const seam = (p.gesture / 100 - .42) * smooth(t) * (body.side ?? 1) * .57;
-      const pulse = Math.sin((az + seam) * tau * (p.language === 'porous' ? 3 : 2) - .70);
-      const cladding = body.belts
-        ? !body.belts.includes(floor) && (floor > 0 || pulse > -.26)
-        : pulse > (p.language === 'folded' ? .12 : .45 - wraps * mix(.1, .9, p.lobe / 100));
+      const cladding = wallIsOpaque(body, p, floor, j);
       const factor = sealed ? 1 : cladding ? 1.008 : .976;
       const quad = [centers[floor].clone().lerp(row[j], factor), centers[floor + 1].clone().lerp(next[j], factor),
         centers[floor + 1].clone().lerp(next[k], factor), centers[floor].clone().lerp(row[k], factor)];
@@ -146,6 +143,13 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
         const span = portalSpan(portal, j);
         return span ? [{ span, head: portal.head / body.pitch }] : [];
       });
+      const normal = point(row[k].z - row[j].z, 0, row[j].x - row[k].x).normalize();
+      return { cleared, cuts, quad, cladding, normal };
+    });
+    for (let j = 0; j < count; j += 1) {
+      const { cleared, cuts, cladding, normal } = bays[j];
+      let { quad } = bays[j];
+      if (cleared) continue;
       if (cuts.length) {
         const [a, b, c, d] = quad;
         const stops = [...new Set([0, ...cuts.flatMap(({ span }) => span), 1])].sort((x, y) => x - y);
@@ -159,10 +163,25 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
         }
         continue;
       }
-      const normal = point(row[k].z - row[j].z, 0, row[j].x - row[k].x).normalize();
-      const panel = shapedPanel(quad, normal, floor, j, cladding, t);
+      const field = cladding ? p.claddingField : p.glazingField;
+      let end = j;
+      if (p.fieldScale !== undefined && !(cladding && p.printAmount && field === 'grid')) {
+        const module = panelSpan(p);
+        const limit = !cladding && p.printAmount > 32 ? Math.max(3.4, module * 2.8)
+          : field === 'grid' ? module * 1.36 : Math.max(module * 2.5, 2.45);
+        for (let k = j + 1; k < count; k += 1) {
+          const candidate = bays[k];
+          const across = horizontalDistance(quad[0], candidate.quad[3]);
+          const tight = horizontalDistance(candidate.quad[0], candidate.quad[3]) < module * .46;
+          if (candidate.cladding !== cladding || candidate.cuts.length || candidate.cleared || candidate.normal.dot(normal) < .995
+            || (across > limit && (!tight || across > limit * 1.36))) break;
+          end = k;
+        }
+        if (end > j) quad = [quad[0], quad[1], bays[end].quad[2], bays[end].quad[3]];
+      }
+      const panel = shapedPanel(quad, normal, floor, j, cladding, t, end - j + 1);
       if (!cladding) {
-        const usedWidth = horizontalDistance(row[j], row[k]);
+        const usedWidth = horizontalDistance(quad[0], quad[3]);
         if (usedWidth > .10) solarPanels.push({ corners: panel, normal, width: usedWidth, phase: j });
       }
       const regular = cladding ? (!p.claddingField || p.claddingField === 'grid') && !p.printAmount
@@ -174,6 +193,7 @@ function facadeBatch(parent, body, doors, solarPanels, p, ctx) {
         const b = centers[stop].clone().lerp(layers[stop][j], .997);
         beam(structure, a, b, cladding ? .18 : .105, cladding ? 'edge' : 'shade', cladding ? 'Shell panel seam' : 'Glazing mullion', 4);
       }
+      j = end;
     }
   }
   if (faces[0].length) mesh(shell, buffer(surface[0], faces[0]), 'clay', 'Flowing façade panels');
@@ -331,12 +351,13 @@ function towerPlan(p, ctx) {
   }
   if (roof.mode !== 'off') bridge(short, roof, 'roof');
   function podiumDoors(tier, desired, width) {
-    const candidates = entries(desired.outer, 'podium', width, ctx.ports[tier]).candidates;
+    const doors = (deck) => entries(deck.outer, 'podium', width, ctx.ports[tier]).candidates.map((port) => ({ ...port, deck }));
+    const candidates = doors(desired);
     // The occupied programme stays the same when a different public landing
     // offers a workable run from the survey deck.
     for (const deck of podium) {
       if (deck === desired) continue;
-      const alternatives = entries(deck.outer, 'podium', width, ctx.ports[tier]).candidates;
+      const alternatives = doors(deck);
       for (const gate of alternatives) candidates.push({ ...gate,
         alignment: gate.alignment + 26 + Math.abs(deck.level - desired.level) * 7, alternateLevel: deck.level });
     }
@@ -392,6 +413,7 @@ function podiumProgram(parent, p, ctx, plan, doors) {
   const posts = group(ribbons, 'Podium bearings outside the public passage');
   const paths = ctx.routes.flatMap((route) => [route, route.branch].filter(Boolean));
   const thickness = ctx.detail ? ctx.detail.depth / 100 : .52;
+  const supported = ctx.supportFeet ??= [];
   for (const [index, podium] of plan.podium.entries()) {
     const { outer, inner, level } = podium;
     const host = group(ribbons, `Public podium level ${level}`);
@@ -409,7 +431,7 @@ function podiumProgram(parent, p, ctx, plan, doors) {
       });
       solid(host, rows, 'path', 'Podium ring with protected courtyard opening');
       for (const j of [cut[0], (cut.at(-1) + 1) % outer.length]) {
-        beam(host, outer[j].clone().setY(outer[j].y + .94), inner[j].clone().setY(inner[j].y + .94), .10, 'shade', 'Cut edge guard');
+        guardBand(host, [outer[j], inner[j]], p, false);
       }
     }
     const from = outer.map((q, i) => q.clone().lerp(inner[i], .44));
@@ -418,11 +440,12 @@ function podiumProgram(parent, p, ctx, plan, doors) {
         if (cut.includes(i) || cut.includes((i + from.length - 1) % from.length)) continue;
         const q = from[i];
         const base = ctx.groundAt(q.x, q.z);
-        const clear = paths.every((route) => route.points.every((station) =>
-          horizontalDistance(station, q) > route.width * .58 + .75));
-        if (!clear || q.y - base < 1.3) continue;
-        shellBearing(posts, q.clone().setY(base), q.clone().setY(q.y - thickness * .57), tangent(from, i),
-          ctx.detail ? ctx.detail.column / 100 : .55, ctx.shell, 'Flared podium bearing on surveyed grade');
+        const foot = q.clone().setY(base);
+        const head = q.clone().setY(q.y - thickness * .57);
+        const gauge = ctx.detail ? ctx.detail.column / 100 : .55;
+        if (q.y - base < 1.3 || !supportClears(foot, head, gauge * .92, ctx)) continue;
+        shellBearing(posts, foot, head, tangent(from, i), gauge, ctx.shell, 'Flared podium bearing on surveyed grade');
+        supported.push(foot);
       }
     } else {
       const below = plan.podium[index - 1];
@@ -430,18 +453,18 @@ function podiumProgram(parent, p, ctx, plan, doors) {
         if (cut.includes(i) || cut.includes(i - 1) || below.cut?.includes(i) || below.cut?.includes(i - 1)) continue;
         const head = from[i].clone().setY(from[i].y - thickness * .58);
         const foot = below.outer[i].clone().lerp(below.inner[i], .56);
-        const clear = paths.every(({ points, width }) => points.every((q) =>
-          q.y > head.y + .25 || q.y < foot.y - .10 || horizontalDistance(q, head) > width * .57 + .80));
-        if (clear) shellBearing(posts, foot, head, tangent(from, i), ctx.detail ? ctx.detail.column / 127 : .57,
+        const gauge = ctx.detail ? ctx.detail.column / 127 : .57;
+        if (supportClears(foot, head, gauge * .92, ctx)) shellBearing(posts, foot, head, tangent(from, i), gauge,
           ctx.shell, 'Folded transfer between balcony shells');
       }
     }
-    const rail = inner.map((q) => q.clone().setY(q.y + .92));
-    for (let i = 0; i < rail.length; i += 2) {
-      if (cut.includes(i) || cut.includes((i + 1) % rail.length)) continue;
-      const q = rail[i], r = rail[(i + 2) % rail.length];
-      beam(host, q, r, .075, 'shade', 'Courtyard guard');
-      beam(host, inner[i], q, .07, 'shade', 'Courtyard guard post', 4);
+    for (const ring of [outer, inner]) {
+      const bodyShapes = plan.pair.map(({ rings }) => hull(rings[Math.min(level, rings.length - 1)]));
+      const safe = ring.map((q, i) => !cut.includes(i) && !cut.includes((i + ring.length - 1) % ring.length)
+        && !bodyShapes.some((shape) => inside(q, shape, -.22))
+        && !doors.some((door) => Math.abs(door.point.y - q.y) < .27 && horizontalDistance(door.point, q) < door.width * .58 + .25)
+        && !paths.some(({ points, width }) => points.some((at) => Math.abs(at.y - q.y) < .20 && horizontalDistance(at, q) < width * .50 + .22)));
+      segmentedGuards(host, ring, safe, p, true);
     }
   }
 
@@ -537,6 +560,7 @@ function renderTower(parent, p, ctx, plan, doors, solarPanels) {
     baseToGrade(host, body.rings[0], ctx);
     floors(host, body, p, ctx.detail);
     facadeBatch(host, body, all, solarPanels, p, ctx);
+    printTowerBands(host, body, p, all, ctx.envelopeAllowance);
     const roofDoor = all.find((door) => door.owner === body.key && door.portal && !door.portal.next);
     renderRoof(host, body, p, ctx, roofDoor);
   }

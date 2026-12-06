@@ -2,12 +2,13 @@ import { ShapeUtils, Vector2 } from '../vendor/three.js';
 import { networkFinish, routeDefaults, routeUseFor, sites, tiers, towerPrograms, networkPort } from '../connections.js';
 import { surveyFor, surveyedGrade } from '../parcel-layout.js';
 import { siteCells } from './cells.js';
-import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, shellBearing, skin, solid, tangent } from './geometry.js';
+import { beam, box, buffer, clamp, deck, group, horizontalDistance, lateral, mesh, mix, point, skin, solid } from './geometry.js';
 import { branchAt, gradeProfile, inside, publicGradeLimit, routeMetrics, solveApproach, solveThrough, sweptCrossings } from './routes.js';
 import { renderRouteProgramme } from './route-programme.js';
 import { renderEncounterLinks } from './public-realm.js';
 import { buildJunctionDeck, districtSurface } from './deck-junctions.js';
 import { segmentedGuards } from './guard-bands.js';
+import { fitRouteBearings } from './supports.js';
 
 export function inCell(x, z, ring, margin = 0) {
   let inRing = false;
@@ -391,33 +392,14 @@ export function renderNetwork(parent, routes, ctx) {
       // A shallow crown at the common paving seam keeps the two display skins
       // from occupying the same plane where the branch meets the main walk.
       const blend = route.branch.points.map((q, i) => q.clone().setY(q.y + Math.max(0, 1 - i / 5) * .026));
-      deck(host, blend, width, depth, finish, 'Public branch to programme');
+      const branch = group(host, 'Public branch to programme');
+      buildJunctionDeck(branch, { ...route.branch, source: route.source, start: blend[0], points: blend }, width, depth, finish, ctx);
     }
     renderRouteProgramme(host, route, routes, ctx, (t) => adjustedWidth(route, t), finish);
     if (!route.tunnel) promenadeRails(host, route, routes, ctx);
     if (route.tunnel) lining(host, route, ctx.detail);
     else if (route.settings.mode === 'fabric') routeCanopy(host, route);
-    if (!route.tunnel) {
-      let length = 0;
-      for (let i = 1; i < route.points.length - 1; i += 1) {
-        const a = route.points[i - 1], q = route.points[i];
-        length += horizontalDistance(a, q);
-        if (length < (ctx.detail?.span ?? 8.5)) continue;
-        length = 0;
-        const base = ctx.groundAt(q.x, q.z) + .06;
-        if (q.y - base < 1.15 || ctx.districtSurface(q)) continue;
-        if ([route.start, route.outlet].some((port) => port && horizontalDistance(q, port) < 12)) {
-          const side = lateral(route.points, i);
-          const closeToDeck = [-.85, 0, .85].some((offset) => ctx.districtSurface(q.clone().addScaledVector(side, offset), 1.28));
-          if (closeToDeck) continue;
-        }
-        const clashes = routes.some((other) => other !== route && other.points.some((p) => p.y > base && p.y < q.y - .45
-          && horizontalDistance(p, q) < other.width * .50 + .45));
-        if (clashes) continue;
-        shellBearing(host, q.clone().setY(base), q.clone().setY(q.y - depth * .60), tangent(route.points, i),
-          (ctx.detail?.column ?? 58) / 100, ctx.shell, 'Flared path bearing to graded site');
-      }
-    }
+    if (!route.tunnel) fitRouteBearings(host, route, ctx, depth);
     if (ctx.iteration.research?.patina > 0 && route.entry) {
       const q = route.entry.point;
       const seg = [q.clone().addScaledVector(route.entry.normal, -.20).setY(q.y + .012),
