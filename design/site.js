@@ -508,8 +508,8 @@ function junctionRails(parent, { loops, sides }, route, branches, ctx) {
           const t = clamp(mid.clone().sub(a).setY(0).dot(axis) / Math.max(1e-8, axis.lengthSq()), 0, 1);
           return horizontalDistance(mid, a.clone().lerp(b, t)) < .035;
         });
-        const district = [.18, .72].every((distance) =>
-          ctx.districtSurface(mid.clone().addScaledVector(outward, distance), .18 + distance * .08));
+        const district = [.025, .24, .5].some((distance) =>
+          ctx.districtSurface(mid.clone().addScaledVector(outward, distance), .55));
         const across = mid.clone().addScaledVector(outward, .12);
         const opening = crossesMouth(mid, outward) || gates.some((entry) => nearEntrance(mid, outward, entry));
         const obstructed = ctx.obstacles.some(({ polygon, from, to }) => mid.y + 1.12 > from
