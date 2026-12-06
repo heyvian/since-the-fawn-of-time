@@ -62,7 +62,7 @@ export function createSite(type, iteration, params) {
     { ...trace, registered: survey?.tiers[key] }]));
   const ports = Object.fromEntries(Object.entries(traces).map(([key, trace]) => [key, networkPort(trace, dimensions[0] * 1.15, dimensions[1] * 1.15)]));
   const outlets = Object.fromEntries(Object.entries(traces).map(([key, trace]) => [key, networkPort(trace, dimensions[0] * 1.15, dimensions[1] * 1.15, true)]));
-  const groundAllowance = (q) => cells.some(({ ring }) => inCell(q.x, q.z, ring));
+  const groundAllowance = (q, margin = 0) => cells.some(({ ring }) => inCell(q.x, q.z, ring, margin));
   const overhang = iteration.form?.boundary === 'overhang';
   const envelopeAllowance = (q) => groundAllowance(q) || (overhang && q.y > pointAt.y + 4.0 &&
     cells.some(({ ring }) => distanceToCell(q, ring) < 5.5));
@@ -373,20 +373,7 @@ function promenadeRails(parent, route, routes, ctx) {
         && !ctx.obstacles.some(({ polygon, from, to }) => q.y + 1.12 > from && q.y < to && inside(q, polygon, -.16))
         && !others.some((path) => path.points.some((p) => Math.abs(p.y - q.y) < .35 && horizontalDistance(p, q) < path.width * .55 + .45));
     });
-    const host = group(parent, 'Continuous pedestrian edge and guard');
-    let span = 0;
-    for (let i = 1; i < sections.length; i += 1) {
-      if (!safe[i - 1] || !safe[i]) { span = 0; continue; }
-      const a = sections[i - 1], b = sections[i];
-      const head = (q) => q.clone().setY(q.y + 1.10);
-      beam(host, head(a), head(b), .056, 'shade', '1.10 m promenade handrail', 5);
-      if (!span || span > 2.30) {
-        beam(host, a, head(a), .055, 'shade', 'Guard upright', 4);
-        span = 0;
-      }
-      if (!safe[i + 1]) beam(host, b, head(b), .055, 'shade', 'Guard end post', 4);
-      span += horizontalDistance(a, b);
-    }
+    segmentedGuards(parent, sections, safe, ctx.params);
   }
 }
 
