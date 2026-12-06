@@ -37,9 +37,16 @@
           <h1>Concept studio</h1>
           <p>Shape a building concept and study its variations.</p>
         </div>
+        <div class="workspace-actions">
+        <div class="view-toggle workspace-mode" role="group" aria-label="Workspace mode">
+          <button type="button" data-workspace-mode="design" aria-pressed="true">Design</button>
+          <button type="button" data-workspace-mode="materials" aria-pressed="false">Materials</button>
+          <button type="button" data-workspace-mode="build" aria-pressed="false">Build</button>
+        </div>
         <div class="view-toggle" role="group" aria-label="Workspace layout">
           <button type="button" id="compare-mode" aria-pressed="true"><span data-icon="columns"></span> Side by side</button>
           <button type="button" id="single-mode" aria-pressed="false"><span data-icon="square"></span> Single view</button>
+        </div>
         </div>
       </header>
 
@@ -54,9 +61,10 @@
         <aside class="sidebar" aria-label="Building controls">
           <div class="sidebar-title">
             <span data-icon="sliders"></span>
-            <h2>Building setup</h2>
+            <h2 id="sidebar-heading">Building setup</h2>
             <span class="active-letter" id="active-letter" aria-label="Active iteration"></span>
           </div>
+          <div class="fit-study" id="fit-study" hidden></div>
           <div class="settings-tabs" role="tablist" aria-label="Building settings">
             <button type="button" id="tab-form" role="tab" aria-controls="settings-form" aria-selected="true">Form</button>
             <button type="button" id="tab-links" role="tab" aria-controls="settings-links" aria-selected="false" tabindex="-1" hidden>Links</button>
@@ -99,6 +107,7 @@
               </div>
               <div id="site-parameters"></div>
               <div id="route-controls"></div>
+              <div class="build-readout" id="site-measurements"></div>
             </section>
           </div>
           <div class="sidebar-body" id="settings-research" role="tabpanel" aria-labelledby="tab-research" hidden>
@@ -114,6 +123,8 @@
               <div id="climate-controls"></div>
             </section>
           </div>
+          <div class="sidebar-body" id="materials-inspector" hidden></div>
+          <div class="sidebar-body" id="build-inspector" hidden></div>
         </aside>
 
         <section class="study" aria-labelledby="study-title">
@@ -137,6 +148,30 @@
       </div>
       <div id="toast" class="toast" role="status" hidden></div>
     </main>
+
+    <dialog class="drawing-dialog" id="drawing-dialog" aria-labelledby="drawing-title">
+      <header class="drawing-header">
+        <div><h2 id="drawing-title">Annotated drawings</h2><p id="drawing-context"></p></div>
+        <button class="icon-button" type="button" data-close="drawing-dialog" aria-label="Close drawings"><span data-icon="x"></span></button>
+      </header>
+      <div class="drawing-toolbar">
+        <div class="view-toggle" role="group" aria-label="Drawing view">
+          <button type="button" data-drawing="plan" aria-pressed="true">Plan</button>
+          <button type="button" data-drawing="elevation" aria-pressed="false">Elevation</button>
+          <button type="button" data-drawing="section" aria-pressed="false">Section</button>
+          <button type="button" data-drawing="axo" aria-pressed="false">Axonometric</button>
+        </div>
+        <label id="elevation-direction" hidden>Facing <select id="drawing-direction" aria-label="Elevation direction">
+          <option value="south">South</option><option value="east">East</option><option value="north">North</option><option value="west">West</option>
+        </select></label>
+        <label id="section-position" hidden>Cut offset <input type="range" id="section-offset" min="-45" max="45" value="0" aria-label="Section cut offset"></label>
+        <button class="button button-primary" type="button" id="download-drawing"><span data-icon="download"></span> Download PNG</button>
+      </div>
+      <div class="drawing-content">
+        <div class="drawing-preview"><canvas id="drawing-canvas" role="img" aria-label="Annotated architectural drawing"></canvas><p id="drawing-fallback" hidden>Drawing views require WebGL.</p></div>
+        <aside class="sheet-notes"><h3>STUDY NOTES</h3><dl class="drawing-notes" id="drawing-notes"></dl></aside>
+      </div>
+    </dialog>
 
     <dialog id="concept-dialog" aria-labelledby="concept-title">
       <form id="concept-form">

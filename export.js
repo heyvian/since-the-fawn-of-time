@@ -3,6 +3,7 @@ import { Vector3 } from './vendor/three.js';
 const safeName = (name) => name.replaceAll(/[^\p{L}\p{N}_-]/gu, '_').replaceAll(/_+/g, '_').slice(0, 100) || 'Building';
 
 function* components(root, parents = []) {
+  if (root.userData.previewContext) return;
   const path = root.name ? [...parents, root.name] : parents;
   if (root.isMesh && root.geometry?.getAttribute('position')) {
     yield { mesh: root, layers: parents, name: root.name || 'Mesh' };

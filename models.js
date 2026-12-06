@@ -1,23 +1,27 @@
 import * as T from './vendor/three.js';
+import { fitParcel, surveyFor, surveyedGrade } from './parcel-layout.js';
+import { fitDeck, polygonCenter, solveTowerSpans } from './tower-layout.js';
+import { clearMaterialStudy } from './materials.js';
+import { detailedRoute, overheadClearance, routeMeasurements, supportStations } from './build-study.js';
 import { climateAt, climateDefaults } from './climate.js';
 import { researchDefaults } from './research.js';
-import { canopyMeshes, courtyardPrograms, frameBetween, linkCenters, routeCenters, routeDefaults, rowSides, sites, tiers, towerLinkDefaults, towerPrograms } from './connections.js';
+import { canopyMeshes, courtyardPrograms, frameBetween, linkCenters, networkPort, routeCenters, routeDefaults, rowSides, sites, tiers, towerLinkDefaults, towerPrograms } from './connections.js';
 
 export const presets = {
   arena: {
     name: 'Stadium / Arena', caption: 'Threshold / Carve', icon: 'arena', ground: 'cut',
     note: 'Carved entries open the concourse between the approach and the bowl.',
-    defaults: { width: 132, depth: 106, height: 28, gesture: 54, aperture: 56, fluidity: 77, ground: 30 },
+    defaults: { width: 132, depth: 106, height: 28, gesture: 54, aperture: 56, rows: 14, rowPitch: 82, fluidity: 77, ground: 30 },
   },
   casino: {
     name: 'Cultural Centre / Casino', caption: 'Encounter / Extend', icon: 'casino', ground: 'through',
     note: 'An upper promenade and a lower link join the two venues above a public walk.',
-    defaults: { width: 124, depth: 68, height: 37, gesture: 72, fluidity: 58, ground: 44 },
+    defaults: { width: 124, depth: 68, height: 37, gesture: 72, civicPitch: 42, fluidity: 58, ground: 44 },
   },
   tower: {
     name: 'Mixed-Use High-Rise', caption: 'Adaptation / Flow', icon: 'tower', ground: 'landform',
     note: 'Twin towers rise from a layered podium. Elevated paths reach its public terraces.',
-    defaults: { width: 82, depth: 46, height: 122, gesture: 62, fluidity: 88, ground: 58 },
+    defaults: { width: 82, depth: 60, height: 122, gesture: 62, fluidity: 88, ground: 58, towerPitch: 38, podiumLevels: 3 },
   },
 };
 
@@ -32,14 +36,18 @@ export const parameterSpecs = {
     ['width', 'Overall width', 70, 210, 'm'], ['depth', 'Bowl depth', 55, 160, 'm'],
     ['height', 'Canopy height', 14, 64, 'm'], ['gesture', 'Roof sweep', 0, 100, '%'],
     ['aperture', 'Entry porosity', 0, 100, '%'],
+    ['rows', 'Requested seating rows', 6, 27, ''],
+    ['rowPitch', 'Seating row depth', 68, 110, 'cm'],
   ],
   casino: [
     ['width', 'Overall width', 55, 180, 'm'], ['depth', 'Podium depth', 40, 125, 'm'],
     ['height', 'Overall height', 16, 78, 'm'], ['gesture', 'Bridge extension', 0, 100, '%'],
+    ['civicPitch', 'Venue floor-to-floor', 36, 55, 'dm'],
   ],
   tower: [
     ['width', 'Overall width', 36, 132, 'm'], ['depth', 'Podium depth', 24, 88, 'm'],
     ['height', 'Overall height', 55, 240, 'm'], ['gesture', 'Podium-to-tower flow', 0, 100, '%'],
+    ['towerPitch', 'Floor-to-floor', 31, 48, 'dm'], ['podiumLevels', 'Public podium levels', 2, 4, ''],
   ],
   custom: [
     ['width', 'Overall width', 18, 160, 'm'], ['depth', 'Overall depth', 14, 105, 'm'],
@@ -61,7 +69,7 @@ export const grounding = {
 const palette = {
   clay: '#e8dacc', edge: '#f9ebdc', shade: '#bca793', glass: '#78665c',
   ground: '#c0b099', earth: '#92826d', path: '#d9c8af', green: '#9eaa8d', dark: '#574d46',
-  sail: '#e0b4a3', membrane: '#d7a0a0', water: '#519fa8', ice: '#b6d9de', patina: '#986951',
+  sail: '#e0b4a3', membrane: '#d7a0a0', water: '#519fa8', ice: '#b6d9de', patina: '#986951', contextGround: '#dfdace', contextPath: '#c9c2b5', contextBlock: '#d4d0c6', contextPark: '#c2c8b6', river: '#a7bcc0', contextHigh: '#a7b3bf', contextModerate: '#a5bdba', contextLow: '#b8c7b5',
   ...Object.fromEntries(Object.entries(tiers).map(([tier, data]) => [tier, data.color])),
 };
 const material = Object.fromEntries(Object.entries(palette).map(([key, color]) => [
@@ -80,6 +88,7 @@ function group(parent, name) {
 function mesh(parent, geometry, finish, name) {
   const result = new T.Mesh(geometry, material[finish]);
   result.name = name;
+  result.userData.finish = finish;
   result.castShadow = true;
   result.receiveShadow = true;
   parent.add(result);
@@ -221,8 +230,20 @@ function groundConnection(root, p, style, typology) {
   const outer = (scale, y) => outline(56, rx * scale, rz * scale, y, { wave: .13, fluidity: .8, twist: -.14 });
   const siteWidth = w * (tower ? 2.12 : 1.35);
   const siteDepth = d * (tower ? 2.18 : 1.40);
-  box(terrain, 0, -1.75, 0, siteWidth, 2, siteDepth, 'ground', 'Site datum').castShadow = false;
-  box(terrain, 0, -2.85, 0, siteWidth * .99, .75, siteDepth * .99, 'earth', 'Site section').castShadow = false;
+  const registration = surveyFor(typology);
+  if (registration) {
+    const axis = new T.Vector3(0, 1, 0);
+    const points = registration.polygon.map(([x, z]) => new T.Vector3(x * .979, 0, z * .979).applyAxisAngle(axis, registration.angle));
+    const levels = [[-2.7, -.74, 'ground', 'Site datum'], [-3.1, -2.7, 'earth', 'Site section']];
+    for (const [bottom, top, finish, name] of levels) {
+      const slab = loft(terrain, [points.map((q) => q.clone().setY(bottom)), points.map((q) => q.clone().setY(top))], finish, name, true);
+      slab.userData.parcelSlab = { points: points.map(({ x, z }) => [x, z]), bottom, top };
+      slab.castShadow = false;
+    }
+  } else {
+    box(terrain, 0, -1.75, 0, siteWidth, 2, siteDepth, 'ground', 'Site datum').castShadow = false;
+    box(terrain, 0, -2.85, 0, siteWidth * .99, .75, siteDepth * .99, 'earth', 'Site section').castShadow = false;
+  }
   if (style === 'through') return throughPassage(terrain, circulation, structure, p, siteWidth, siteDepth);
   if (style === 'cut') {
     loft(terrain, [outer(1.04, -.7), outer(1, platform), outer(.91, platform), outer(.78, .15)], 'earth', 'Carved court retaining wall');
@@ -271,19 +292,42 @@ function stadium(root, p, base) {
   const ring = (scale, y, extra = {}) => outline(count, p.width * .5 * scale, p.depth * .5 * scale, base + h * y, {
     fluidity, wave: sweep * .10, ...extra,
   });
-  loft(field, [ring(.34, .012), ring(.34, .025)], 'green', 'Infield', true);
-  loft(field, [ring(.46, .023), ring(.46, .045), ring(.35, .045), ring(.35, .023), ring(.46, .023)], 'shade', 'Track');
-  for (let i = 0; i < 9; i += 1) {
-    const scale = .47 + i * .037;
-    const y = .05 + i * .049;
-    loft(seating, [ring(scale, y), ring(scale + .035, y), ring(scale + .035, y + .039)], i % 2 ? 'clay' : 'shade', 'Seating tier');
-  }
   const portals = group(envelope, 'Entrance thresholds');
   const openness = (p.aperture ?? presets.arena.defaults.aperture) / 100;
-  const directions = [.35, 2.32, 4.38];
+  const airport = surveyFor('arena');
+  const directions = Object.values(airport.tiers).map(({ port }) => Math.atan2(port[2] / p.depth, port[0] / p.width));
   const distance = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const gap = .10 + openness * .37;
   const isOpening = (index) => directions.some((angle) => distance((index + .5) * tau / count, angle) < gap);
+  const pitch = (p.rowPitch ?? 82) / 100;
+  const aisle = 1.6;
+  const seatWidth = .53;
+  const radius = Math.min(p.width, p.depth) / 2;
+  const startScale = .46 + aisle / radius;
+  const available = Math.max(1, Math.floor((radius * (.87 - startScale) - aisle) / pitch));
+  const rowRise = .35 + sweep * .13;
+  const canopyLimit = Math.max(1, Math.floor((h * .58 - 2.8) / rowRise));
+  const rows = Math.min(p.rows ?? 14, available, canopyLimit);
+  loft(field, [ring(.36, .012), ring(.36, .025)], 'green', 'Infield', true);
+  loft(field, [ring(.46, .023), ring(.46, .038), ring(.37, .038), ring(.37, .023), ring(.46, .023)], 'shade', 'Competition track');
+  let seatPlaces = 0;
+  for (let i = 0; i < rows; i += 1) {
+    const inner = startScale + i * pitch / radius;
+    const outer = inner + pitch / radius;
+    const y = .054 + i * rowRise / h;
+    const front = ring(inner, y);
+    const rear = ring(outer, y + rowRise / h * .7);
+    const walk = ring(outer, y + rowRise / h);
+    const benches = group(seating, `Seating row ${i + 1}`);
+    for (let segment = 0; segment < count; segment += 1) {
+      if (isOpening(segment)) continue;
+      const next = (segment + 1) % count;
+      seatPlaces += Math.hypot(front[next].x - front[segment].x, front[next].z - front[segment].z);
+      loft(benches, [[front[segment], rear[segment], walk[segment]], [front[next], rear[next], walk[next]]],
+        i % 2 ? 'clay' : 'shade', 'Seating bank');
+    }
+  }
+  root.userData.arenaFit = { rows, requested: p.rows ?? 14, seatWidth, seats: Math.floor(seatPlaces / seatWidth), pitch };
   const innerFacade = ring(.81, .02);
   const midFacade = ring(.89, .17);
   const outerFacade = ring(.96, .57);
@@ -298,18 +342,22 @@ function stadium(root, p, base) {
     facade.computeVertexNormals();
     mesh(glazing, facade, 'glass', 'Concourse bay');
   }
+  const concourse = group(bowl, 'Continuous public concourse');
+  loft(concourse, [ring(.94, .002), ring(.94, .013), ring(.821, .013), ring(.821, .002), ring(.94, .002)], 'path', 'Concourse floor');
   const landings = [];
   for (const angle of directions) {
     const axis = new T.Vector3(Math.cos(angle) * p.width * .45, 0, Math.sin(angle) * p.depth * .45);
-    const inside = axis.clone().multiplyScalar(.76);
+    const inside = axis.clone().multiplyScalar(.96);
     const outside = axis.clone().multiplyScalar(1.28);
-    inside.y = base + .20;
+    inside.y = base + h * .013;
     outside.y = -.52;
     landings.push(outside.clone().setY(-.22));
     const center = inside.clone().lerp(outside, .5);
     const ramp = box(portals, center.x, center.y, center.z, Math.min(p.width, p.depth) * (.08 + openness * .08),
       .65, inside.distanceTo(outside), 'path', 'Carved entry approach');
     ramp.lookAt(outside);
+    const aisleEnd = axis.clone().multiplyScalar(.76).setY(base + h * .06);
+    ribbonLink(concourse, inside, aisleEnd, 2.2 + openness * 2.4, 0, 'Bowl access');
     const side = new T.Vector3(axis.z, 0, -axis.x).normalize();
     const span = Math.min(p.width, p.depth) * (.045 + openness * .062);
     const high = axis.clone().multiplyScalar(1.03).setY(base + h * .5);
@@ -334,7 +382,7 @@ function stadium(root, p, base) {
     beam(ribs, crest[i], innerEdge[i], width * .84, 'shade', 'Roof seam');
     if (!isOpening(i)) beam(ribs, facadeBase[(i + step) % count], lowerEdge[i], width * 1.65, 'edge', 'Facade rib');
   }
-  return { high: landings[0], moderate: landings[2], low: landings[1] };
+  return { high: landings[0], moderate: landings[1], low: landings[2] };
 }
 
 function casino(root, p, base) {
@@ -342,58 +390,79 @@ function casino(root, p, base) {
   const links = group(root, 'Encounter bridges');
   const fluidity = p.fluidity / 100;
   const reach = p.gesture / 100;
-  const count = fluidity < .34 ? 12 : fluidity < .62 ? 28 : 52;
-  const h = Math.max(6, p.height - base);
+  const count = fluidity < .34 ? 16 : fluidity < .62 ? 28 : 48;
+  const pitch = (p.civicPitch ?? 42) / 10;
+  const floorCount = Math.max(3, Math.floor((p.height - base) / pitch));
+  const lowerCount = Math.min(floorCount - 1, Math.max(2, Math.round(floorCount * (.43 + .19 * reach))));
+  const level = (floor) => base + floor * pitch + .36;
 
-  function venue(name, side, height, tiers) {
-    const body = group(envelope, name);
-    const terraces = group(body, 'Folded envelopes');
-    const windows = group(body, 'Glazing and fins');
-    const crown = group(body, 'Roof');
-    const cx = side * p.width * (.24 + reach * .05);
-    const cz = -side * p.depth * .12;
-    const radius = p.width * (side < 0 ? .235 : .204);
-    const depth = p.depth * (side < 0 ? .39 : .33);
-    const profile = (tier, scale, y, lift) => outline(count, radius * scale, depth * scale, base + height * y, {
-      ox: cx + side * tier * p.width * reach * .019, oz: cz - tier * p.depth * .026,
-      fluidity, wave: .16 + reach * .13, twist: tier * reach * side * -.17, lift: height * lift,
-    });
-    for (let i = 0; i < tiers; i += 1) {
-      const scale = 1 - i * .11;
-      const t = i / tiers;
-      const step = 1 / tiers;
-      const windowLow = profile(i, .91 * scale, t + .18 * step, .05);
-      const windowHigh = profile(i, .76 * scale, t + .67 * step, .073);
-      const band = profile(i, scale, t + .93 * step, .069);
-      const soffit = profile(i, .83 * scale, t + .70 * step, .066);
-      loft(terraces, [profile(i, .89 * scale, t, .034), profile(i, scale, t + .13 * step, .043), windowLow], 'clay', 'Sloped plinth');
-      loft(windows, [windowLow, windowHigh], 'glass', 'Recessed windows');
-      loft(terraces, [windowHigh, soffit, band], 'edge', 'Folded terrace ribbon');
-      if (i === tiers - 1) {
-        loft(crown, [band, profile(i, scale * .80, .996, .075), profile(i, scale * .44, .985, .043)], 'edge', 'Open roof rim');
-        loft(crown, [profile(i, scale * .44, .985, .043), profile(i, scale * .42, .91, .036)], 'shade', 'Roof court wall');
-        loft(crown, [profile(i, scale * .44, .90, .028), profile(i, scale * .44, .91, .028)], 'path', 'Roof court', true);
-      }
-      for (let j = 0; j < count; j += count > 28 ? 2 : 1) {
-        beam(windows, windowLow[j], windowHigh[(j + 1) % count], p.width * .003, 'shade', 'Splayed fin');
+  function define(side, floors) {
+    const x = side * p.width * (.246 + reach * .062);
+    const z = -side * p.depth * .12;
+    const ring = (floor, factor = 1) => {
+      const t = floor / floors;
+      const bulge = Math.sin(t * 2.5 * Math.PI) * (.09 + reach * .05);
+      const decrease = 1 - t * .23 + bulge;
+      return outline(count, p.width * (side < 0 ? .232 : .203) * decrease * factor,
+        p.depth * (side < 0 ? .407 : .358) * decrease * factor, level(floor), {
+          ox: x + side * t * p.width * reach * .07, oz: z - t * p.depth * .066,
+          fluidity, wave: .12 + reach * .08, twist: t * reach * side * -.23,
+        });
+    };
+    return { x, z, ring, floors };
+  }
+  const centres = [define(-1, floorCount), define(1, lowerCount)];
+  const fits = [
+    { level: 1, width: p.depth * (.065 + .05 * reach), kind: 'Lower interior link' },
+    { level: lowerCount, width: p.depth * (.105 + .07 * reach), kind: 'Upper public promenade' },
+  ].flatMap(({ level: index, width, kind }) => {
+    const fit = fitDeck(centres[0].ring(index), centres[1].ring(index), level(index), width);
+    return fit ? [{ ...fit, index, kind }] : [];
+  });
+  for (const fit of fits) {
+    const approach = group(links, fit.kind);
+    ribbonLink(approach, fit.start, fit.end, fit.width, fit.index === 1 ? -.8 : reach * 3.8,
+      fit.index === 1 ? 'Interior link' : 'Roof-to-terrace connection', fluidity);
+    for (const [i, bearing] of fit.bearings.entries()) {
+      const transfer = group(approach, i ? 'Casino landing' : 'Cultural centre landing');
+      ribbonLink(transfer, bearing, fit.centers[i], fit.width, 0, 'Floor landing');
+      box(transfer, bearing.x, fit.level - .33, bearing.z, fit.seat * 1.8, .62, fit.width * .90, 'shade', 'Transfer seat');
+    }
+  }
+  for (const [i, venue] of centres.entries()) {
+    const body = group(envelope, i ? 'Casino' : 'Cultural centre');
+    const floors = group(body, 'Occupied floor plates');
+    const skin = group(body, 'Folded envelope');
+    const structure = group(body, 'Facade fins');
+    for (let floor = 0; floor <= venue.floors; floor += 1) {
+      const plate = venue.ring(floor);
+      loft(floors, [plate.map((point) => point.clone().setY(point.y - .42)), plate], 'edge',
+        floor === venue.floors ? 'Public roof terrace' : 'Floor slab', true);
+      if (floor === venue.floors) break;
+      const lower = venue.ring(floor, .92);
+      const upper = venue.ring(floor + 1, .79);
+      const belt = venue.ring(floor + 1, 1);
+      const portal = fits.find(({ index }) => index === floor);
+      for (let j = 0; j < count; j += 1) {
+        const next = (j + 1) % count;
+        const middle = lower[j].clone().lerp(lower[next], .5);
+        if (portal && middle.distanceTo(portal.bearings[i]) < portal.width * .64) continue;
+        const high = upper[j].clone().setY(upper[j].y - .42);
+        const highNext = upper[next].clone().setY(upper[next].y - .42);
+        loft(skin, [[lower[j], high, belt[j]], [lower[next], highNext, belt[next]]], 'glass', 'Glazing bay');
+        if (j % (count > 28 ? 3 : 2) === 0) beam(structure, lower[j], belt[next], Math.max(.13, p.width * .0031), 'shade', 'Splayed fin');
       }
     }
-    return { x: cx, z: cz, height, radius };
   }
-
-  const hall = venue('Cultural centre', -1, h, 3);
-  const casino = venue('Casino', 1, h * (.44 + .18 * reach), 2);
-  const origin = (venue, offset, level) => new T.Vector3(venue.x + offset, base + venue.height * level, venue.z);
-  const upper = group(links, 'Upper public promenade');
-  const lower = group(links, 'Lower interior link');
-  ribbonLink(upper, origin(hall, hall.radius * .54, .66), origin(casino, -casino.radius * .25, .96),
-    p.depth * (.102 + .088 * reach), p.depth * .14 * reach, 'Roof-to-roof connection', fluidity);
-  ribbonLink(lower, origin(hall, hall.radius * .77, .32), origin(casino, -casino.radius * .76, .38),
-    p.depth * (.063 + .04 * reach), -p.depth * .034, 'Interior link', fluidity);
+  root.userData.casinoFit = { pitch, levels: [floorCount, lowerCount], spans: fits.map(({ index, width, openSpan, kind }) => ({ index, width, openSpan, kind })) };
+  function entrance(venue, floor, direction) {
+    const ring = venue.ring(floor, .92);
+    return ring.reduce((best, point) => point.dot(direction) > best.dot(direction) ? point : best).clone();
+  }
   return {
-    high: origin(hall, -hall.radius * .52, 1 / 3).add(new T.Vector3(0, 0, -p.depth * .32)),
-    moderate: origin(casino, casino.radius * .52, .48).add(new T.Vector3(0, 0, p.depth * .18)),
-    low: new T.Vector3(Math.sin((p.approach ?? 20) * Math.PI / 180) * -p.depth * .53, -.68, -p.depth * .55),
+    high: entrance(centres[0], 1, new T.Vector3(-1, 0, -.55)),
+    moderate: entrance(centres[1], 1, new T.Vector3(1, 0, .55)),
+    low: new T.Vector3(0, base - .12, -p.depth * .30),
   };
 }
 
@@ -420,73 +489,160 @@ function tower(root, p, base, iteration) {
   const shafts = group(root, 'Twin towers');
   const fluidity = p.fluidity / 100;
   const flow = p.gesture / 100;
-  const count = fluidity < .34 ? 12 : fluidity < .62 ? 24 : 40;
-  const h = p.height - base;
+  const pitch = (p.towerPitch ?? 38) / 10;
+  const groundFloor = base + .32;
+  const total = Math.max(5, Math.floor((p.height - groundFloor) / pitch));
+  const podiumLevels = Math.min(p.podiumLevels ?? 3, total - 3);
+  const count = fluidity < .34 ? 16 : fluidity < .62 ? 32 : 48;
   const scale = Math.min(p.width, p.depth);
-  const plinth = scale * (.16 + flow * .14);
-  const profile = (size, y) => outline(count, p.width * .54 * size, p.depth * .51 * size, base + y,
-    { fluidity, wave: .16, twist: .14, lift: plinth * .15 });
+  const level = (floor) => groundFloor + floor * pitch;
+  const profile = (size, y) => outline(count, p.width * .49 * size, p.depth * .48 * size, y,
+    { fluidity, wave: .12, twist: .11 });
   const courts = group(podium, 'Courtyard');
-  loft(courts, [profile(.65, 0), profile(.65, .75)], 'green', 'Public court', true);
-  for (let level = 0; level < 3; level += 1) {
-    const shrink = 1 - level * .078;
-    const height = plinth * (level + 1) / 3;
-    const outer = profile(shrink, height);
-    const inner = profile(.54 + level * .038, height);
-    const wall = profile(shrink * .94, height - plinth * .25);
-    const soffit = profile(.55 + level * .037, height - plinth * .19);
-    const profiles = [wall, outer, inner, soffit];
+  loft(courts, [profile(.65, base), profile(.65, level(0))], 'path', 'Public court', true);
+  for (let floor = 1; floor <= podiumLevels; floor += 1) {
+    const fraction = floor / podiumLevels;
+    const shrink = 1 - fraction * (.12 + flow * .08);
+    const y = level(floor);
+    const outer = profile(shrink, y);
+    const inner = profile(.49 + fraction * .11, y);
+    const wall = profile(shrink * .95, y - Math.min(1.2, pitch * .36));
+    const soffit = profile(.51 + fraction * .11, y - .45);
     for (let i = 0; i < count; i += 1) {
       const next = (i + 1) % count;
-      loft(terraces, [profiles.map((ring) => ring[i]), profiles.map((ring) => ring[next])], level % 2 ? 'clay' : 'edge', 'Layered public terrace', true);
+      const rings = [wall, outer, inner, soffit];
+      loft(terraces, [rings.map((ring) => ring[i]), rings.map((ring) => ring[next])], floor % 2 ? 'clay' : 'edge', 'Layered public terrace', true);
     }
   }
+  // Program targets use actual podium levels and floor slabs rather than
+  // percentages of the mass height.
+  const programLevels = { commercial: podiumLevels - 1, amenities: podiumLevels, residential: 0 };
   const landings = {
-    commercial: new T.Vector3(p.width * .29, base + plinth, -p.depth * .18),
-    amenities: new T.Vector3(-p.width * .26, base + plinth * .66, p.depth * .20),
-    residential: new T.Vector3(-p.width * .15, base + .76, -p.depth * .14),
+    commercial: new T.Vector3(p.width * .35, level(programLevels.commercial), -p.depth * .18),
+    amenities: new T.Vector3(-p.width * .31, level(programLevels.amenities), p.depth * .20),
+    residential: new T.Vector3(-p.width * .18, level(programLevels.residential), -p.depth * .14),
   };
   for (const [purpose, point] of Object.entries(landings)) {
     const landing = group(circulation, towerPrograms[purpose]);
-    box(landing, point.x, point.y - .19, point.z, scale * .22, .38, scale * .17, 'path', 'Arrival platform');
-  }
-
-  const towerFaces = [];
-  for (const side of [-1, 1]) {
-    const shaft = group(shafts, side < 0 ? 'West tower' : 'East tower');
-    const slabs = group(shaft, 'Floor plates');
-    const skin = group(shaft, 'Glazed envelope');
-    const ribs = group(shaft, 'Continuous ribs');
-    const top = group(shaft, 'Crown');
-    const high = side > 0 ? h : h * (.65 + .12 * flow);
-    const floors = Math.max(12, Math.round((high - plinth * .36) / 3.9));
-    const pillar = (t, scale, offset = 0) => {
-      const sail = (1 - .38 * t) + (1 - t) ** 3 * (.18 + .6 * flow);
-      const lean = side * (p.width * .26 + flow * p.width * (.16 * Math.sin(t * Math.PI * .5) - .10 * (1 - t) ** 3));
-      return outline(count, p.width * .143 * sail * scale, p.depth * .31 * sail * scale,
-        base + plinth * .36 + (high - plinth * .36) * t + offset, {
-          fluidity, wave: .12, ox: lean, oz: side * p.depth * (.10 + .14 * t),
-          twist: side * (.12 + .29 * flow * t), lift: (1 - .54 * t) * flow * .94 + t ** 3 * high * .026,
-        });
-    };
-    const facade = [];
-    for (let f = 0; f <= floors; f += 1) {
-      const t = f / floors;
-      facade.push(pillar(t, .9));
-      if (f < floors) loft(slabs, [pillar(t, 1), pillar(t, .99, .38)], 'edge', 'Balcony slab', true);
+    const width = scale * .20;
+    box(landing, point.x, point.y - .19, point.z, width, .38, scale * .17, 'path', 'Arrival platform');
+    for (const sign of [-1, 1]) {
+      const foot = point.clone().add(new T.Vector3(sign * width * .42, 0, 0));
+      beam(landing, foot, foot.clone().setY(foot.y + 2.55), .24, 'shade', 'Threshold jamb');
     }
-    loft(skin, facade, 'glass', 'Continuous glazing');
-    for (let j = 0; j < count; j += count > 24 ? 4 : 2) {
-      for (let f = 0; f < floors; f += 4) {
-        const end = Math.min(f + 4, floors);
-        beam(ribs, facade[f][j], facade[end][j], p.width * .006, 'shade', 'Rising mullion');
+  }
+  const common = group(podium, 'Public vertical circulation');
+  const liftCenter = new T.Vector3(-p.width * .12, level(0), p.depth * .16);
+  const liftSize = Math.min(3.1, Math.max(2.2, scale * .071));
+  const liftHeight = (podiumLevels + .45) * pitch;
+  box(common, liftCenter.x, liftCenter.y + liftHeight / 2, liftCenter.z, liftSize, liftHeight, liftSize, 'glass', 'Lift tower');
+  for (const [purpose, point] of Object.entries(landings)) {
+    const destination = liftCenter.clone().setY(point.y);
+    const transfer = group(common, `${towerPrograms[purpose]} to common lift`);
+    ribbonLink(transfer, point, destination, Math.min(4, scale * .085), pitch * .18, 'Public gallery', fluidity);
+    box(transfer, destination.x, destination.y - .18, destination.z, liftSize * 1.45, .36, liftSize * 1.45, 'path', 'Lift lobby');
+  }
+  root.userData.courtyard = buildCourtyard(courts, p, base - .43, iteration.courtyard);
+
+  const faces = [-1, 1].map((side) => {
+    const floors = side > 0 ? total : Math.max(podiumLevels + 3, Math.round(total * (.65 + flow * .15)));
+    const floorRing = (floor, factor = 1) => {
+      const t = floor / floors;
+      const sail = (1 - .31 * t) + (1 - t) ** 3 * (.12 + .43 * flow);
+      const lean = side * p.width * (.22 + flow * (.14 * Math.sin(t * Math.PI * .5) - .058 * (1 - t) ** 3));
+      return outline(count, p.width * .153 * sail * factor, p.depth * .31 * sail * factor, level(floor), {
+        fluidity, wave: .10, ox: lean, oz: side * p.depth * (.078 + .13 * t), twist: side * (.09 + .28 * flow * t),
+      });
+    };
+    return { floors, floorRing, level, side };
+  });
+  const sky = { ...towerLinkDefaults.sky, ...iteration.connections?.sky };
+  const roof = { ...towerLinkDefaults.roof, ...iteration.connections?.roof };
+  const layout = solveTowerSpans(faces, pitch, podiumLevels, sky, roof);
+  const links = group(root, 'Inter-tower connections');
+  const skybridges = group(links, 'Skybridges');
+  let number = 0;
+  for (const bridge of layout.bridges) {
+    const host = bridge.type === 'roof' ? links : skybridges;
+    const span = group(host, bridge.type === 'roof' ? 'Roof-to-roof connection' : `Skybridge ${++number}`);
+    const fit = { ...bridge.settings, width: bridge.width, depth: iteration.detailing?.depth };
+    const centerline = linkCenters(bridge.start, bridge.end, fit);
+    buildLink(span, centerline, fit);
+    for (let i = 0; i < 2; i += 1) {
+      const bearings = group(span, i ? 'East bearing' : 'West bearing');
+      const end = i ? bridge.end : bridge.start;
+      ribbonLink(bearings, end, bridge.centers[i], bridge.width, 0, 'Landing to lift lobby');
+      const seat = bridge.bearings[i];
+      box(bearings, seat.x, bridge.level - .41, seat.z, bridge.seat * 1.7, .72, bridge.width * .82, 'shade', 'Transfer seat');
+    }
+    if (bridge.type === 'roof') {
+      const tall = faces[bridge.highIndex];
+      const lift = group(span, 'Upper roof access');
+      const top = level(tall.floors);
+      const center = bridge.centers[bridge.highIndex];
+      const roofCenter = polygonCenter(tall.floorRing(tall.floors));
+      const start = roofCenter.clone().setY(bridge.level);
+      const head = roofCenter.clone().setY(top + .2);
+      ribbonLink(lift, center, start, bridge.width * .75, 0, 'Level transfer to plumb roof lift');
+      beam(lift, start, head, Math.max(1.8, Math.min(3.1, bridge.width * .53)), 'clay', 'Lift and stair enclosure');
+      for (let floor = bridge.floor; floor <= tall.floors; floor += 1) {
+        const point = start.clone().lerp(head, (floor - bridge.floor) / Math.max(1, tall.floors - bridge.floor));
+        box(lift, point.x, level(floor) - .16, point.z, 2.7, .32, 2.8, 'path', 'Lift landing');
       }
     }
-    loft(top, [pillar(1 - 1 / floors, .88), pillar(1, 1.02), pillar(1, .76, .8)], 'clay', 'Sloping crown', true);
-    towerFaces.push({ pillar, high, start: plinth * .36, floors });
   }
-  buildTowerLinks(root, towerFaces, base, iteration.connections);
-  root.userData.courtyard = buildCourtyard(courts, p, base, iteration.courtyard);
+
+  for (const [index, face] of faces.entries()) {
+    const shaft = group(shafts, index ? 'East tower' : 'West tower');
+    const slabs = group(shaft, 'Level floor plates');
+    const skin = group(shaft, 'Glazed envelope');
+    const framing = group(shaft, 'Frame and cores');
+    const holes = new Map(layout.bridges.map((bridge) => [bridge.floor, bridge]));
+    const glazing = Array.from({ length: face.floors + 1 }, (_, i) => face.floorRing(i, .94));
+    const façadePositions = [];
+    const façadeFaces = [];
+    for (let floor = 0; floor <= face.floors; floor += 1) {
+      const ring = face.floorRing(floor, floor === face.floors ? .96 : 1);
+      loft(slabs, [ring.map((point) => point.clone().setY(point.y - .34)), ring], 'edge',
+        floor === face.floors ? 'Public roof terrace' : 'Floor slab', true);
+      if (floor === face.floors) break;
+      const next = glazing[floor + 1];
+      const current = glazing[floor];
+      const portal = holes.get(floor);
+      for (let j = 0; j < count; j += 1) {
+        const k = (j + 1) % count;
+        const midpoint = current[j].clone().lerp(current[k], .5);
+        if (portal && midpoint.distanceTo(portal.bearings[index]) < portal.width * .66) continue;
+        // A bay uses the same floor and jamb grid as its adjoining slab.
+        const offset = façadePositions.length / 3;
+        façadePositions.push(...[current[j], next[j], next[k], current[k]].flatMap((q) => q.toArray()));
+        façadeFaces.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
+        if (j % (iteration.detailing ? 6 : 8) === 0) {
+          const size = iteration.detailing && iteration.detailing.system !== 'off' ? iteration.detailing.column / 100 : Math.max(.1, p.width * .003);
+          beam(framing, current[j], next[j], size, 'shade', iteration.detailing?.system !== 'off' ? 'Continuous mullion and column line' : 'Mullion');
+        }
+      }
+    }
+    const glazingGeometry = new T.BufferGeometry();
+    glazingGeometry.setAttribute('position', new T.Float32BufferAttribute(façadePositions, 3));
+    glazingGeometry.setIndex(façadeFaces);
+    glazingGeometry.computeVertexNormals();
+    mesh(skin, glazingGeometry, 'glass', 'Glazing with reserved bridge portals');
+    if (iteration.detailing?.system === 'core') {
+      const vertical = group(framing, 'Gravity and stability core');
+      for (let floor = 0; floor < face.floors; floor += 1) {
+        const a = polygonCenter(face.floorRing(floor));
+        const b = polygonCenter(face.floorRing(floor + 1));
+        beam(vertical, a, b, Math.max(2.4, Math.min(p.width, p.depth) * .09), 'clay', 'Core wall block');
+      }
+    }
+  }
+  root.userData.towerFit = {
+    pitch, podiumLevels, floors: faces.map((face) => face.floors), available: layout.available,
+    requested: layout.requested, roofRequested: roof.mode !== 'off',
+    spans: layout.bridges.map(({ type, floor, level: elevation, width, openSpan, settings }) =>
+      ({ type, floor, elevation, width, openSpan, requestedWidth: settings.width })),
+  };
   return landings;
 }
 
@@ -510,48 +666,15 @@ function buildCourtyard(parent, p, base, settings) {
   return { use, x, z, width, depth };
 }
 
-function nearestLanding(face, worldHeight, base, direction, roof) {
-  const t = roof ? 1 : Math.round((worldHeight - base - face.start) / (face.high - face.start) * face.floors) / face.floors;
-  const ring = face.pillar(Math.max(0, Math.min(1, t)), roof ? .76 : 1, roof ? .8 : .39);
-  const boundary = ring.reduce((closest, point) => point.x * direction > closest.x * direction ? point : closest);
-  // Penetrate the balcony rim slightly so the deck meets the floor.
-  return boundary.clone().add(new T.Vector3(-direction * Math.min(1.2, face.high * .012), 0, 0));
-}
-
-function buildTowerLinks(root, faces, base, connections) {
-  const sky = { ...towerLinkDefaults.sky, ...connections?.sky };
-  const roof = { ...towerLinkDefaults.roof, ...connections?.roof };
-  if (sky.mode === 'off' && roof.mode === 'off') return;
-  const links = group(root, 'Inter-tower connections');
-  if (sky.mode !== 'off') {
-    const shorter = faces[0].high;
-    const lowest = shorter * .19;
-    const highest = shorter * .92;
-    const spacing = Math.min(shorter * sky.spacing / 100, (highest - lowest) / Math.max(1, sky.count - 1));
-    const center = shorter * sky.level / 100;
-    const first = Math.max(lowest, Math.min(highest - (sky.count - 1) * spacing, center - (sky.count - 1) * spacing / 2));
-    const bridges = group(links, 'Skybridges');
-    for (let i = 0; i < sky.count; i += 1) {
-      const y = base + first + i * spacing;
-      const start = nearestLanding(faces[0], y, base, 1, false);
-      const end = nearestLanding(faces[1], y, base, -1, false);
-      buildLink(group(bridges, `Skybridge ${i + 1}`), linkCenters(start, end, sky), sky);
-    }
-  }
-  if (roof.mode !== 'off') {
-    const start = nearestLanding(faces[0], 0, base, 1, true);
-    const end = nearestLanding(faces[1], 0, base, -1, true);
-    buildLink(group(links, 'Roof-to-roof connection'), linkCenters(start, end, roof), roof);
-  }
-}
-
 function buildDeck(parent, centers, width, finish, thickness = .65, shape = null) {
   const profiles = centers.map((point, row) => {
     const side = rowSides(centers, row);
     const t = row / (centers.length - 1);
     const arrival = shape ? Math.max(0, 1 - Math.abs(t - shape.location) * 5.5) : 0;
     const neck = shape ? Math.max(0, 1 - Math.abs(t - shape.location + .17) * 8) : 0;
-    const half = width / 2 * (1 + arrival * (shape?.encounter ?? 0) * .63 - neck * (shape?.threshold ?? 0) * .32);
+    const blend = shape ? Math.max(0, 1 - t * 8, shape.exit ? 1 - (1 - t) * 8 : 0) : 0;
+    const span = width + ((shape?.boundaryWidth ?? width) - width) * blend;
+    const half = span / 2 * (1 + arrival * (shape?.encounter ?? 0) * .63 - neck * (shape?.threshold ?? 0) * .32);
     const left = point.clone().addScaledVector(side, -half);
     const right = point.clone().addScaledVector(side, half);
     return [left, right, right.clone().setY(right.y - thickness), left.clone().setY(left.y - thickness)];
@@ -561,7 +684,8 @@ function buildDeck(parent, centers, width, finish, thickness = .65, shape = null
 
 function buildLink(parent, centers, settings) {
   const { width, mode } = settings;
-  buildDeck(parent, centers, width, 'path', Math.max(.6, width * .12));
+  const savedDepth = settings.depth === undefined ? 0 : settings.depth / 100;
+  buildDeck(parent, centers, width, 'path', Math.max(.6, width * .12, savedDepth));
   if (mode === 'rigid') {
     const trusses = group(parent, 'Trusses');
     const bars = Math.min(9, Math.max(3, Math.ceil(frameBetween(centers[0], centers.at(-1)).span / 6)));
@@ -580,7 +704,7 @@ function buildLink(parent, centers, settings) {
       beam(trusses, frame(bars, true), frame(bars, false), thick, 'shade', 'End post');
     }
   } else {
-    addCanopy(parent, centers, settings);
+    addCanopy(parent, centers.slice(2, -2), settings);
   }
 }
 
@@ -622,22 +746,203 @@ function customMassing(root, p, base) {
   loft(facade, rings, 'glass', 'Continuous envelope');
 }
 
+function siteContext(root, routes, width, depth, siteId) {
+  const mapped = surveyFor(siteId);
+  if (mapped) {
+    registeredContext(root, mapped, routes);
+    return;
+  }
+  const context = group(root, 'Surrounding site');
+  context.userData.previewContext = true;
+  box(context, 0, -3.45, 0, width * 3.4, .36, depth * 3.4, 'contextGround', 'District ground');
+  const district = [
+    [-.82, -.46, .24, .27], [-.55, -.82, .33, .25], [-.91, .50, .28, .30],
+    [.74, -.61, .29, .23], [.93, .48, .26, .24], [.46, .85, .23, .27],
+  ];
+  for (const [i, [x, z, w, d]] of district.entries()) {
+    const park = (siteId === 'arena' ? [0, 4] : siteId === 'tower' ? [2, 3] : [1, 4]).includes(i);
+    const profile = (factor, y) => outline(9, width * w * factor, depth * d * factor, y, {
+      ox: width * x, oz: depth * z, twist: .16 * (i % 3 - 1), wave: .14,
+    });
+    loft(context, [profile(1, -3.2), profile(.93, park ? -2.84 : -2.98)], park ? 'contextPark' : 'contextPath', 'Adjacent parcel', true);
+    if (!park) {
+      const height = 2.8 + i % 3 * 2.1;
+      loft(context, [profile(.66, -2.96), profile(.61, height)], 'contextBlock', 'Adjacent massing', true);
+    }
+  }
+  const river = group(context, 'River edge');
+  const water = Array.from({ length: 21 }, (_, i) => {
+    const t = i / 20;
+    return new T.Vector3(width * (t * 3.4 - 1.7), -3.19, depth * (1.16 + .095 * Math.sin(t * Math.PI * 1.5)));
+  });
+  buildDeck(river, water, depth * .24, 'river', .05);
+  for (const { trace, centers, settings, tier, exit } of routes) {
+    const boundary = group(context, `${tiers[tier].label} district path`);
+    const segments = [[centers[0], centers[1]]];
+    if (exit) segments.push([centers.at(-1), centers.at(-2)]);
+    for (const [port, inside] of segments) {
+      const tangent = port.clone().sub(inside).setY(0).normalize();
+      const side = new T.Vector3(tangent.z, 0, -tangent.x);
+      const reach = Math.hypot(width, depth) * .56;
+      const curve = new T.CatmullRomCurve3([port, port.clone().addScaledVector(tangent, reach * .34),
+        port.clone().addScaledVector(tangent, reach * .66).addScaledVector(side, reach * .13),
+        port.clone().addScaledVector(tangent, reach).addScaledVector(side, reach * .28)]);
+      buildDeck(boundary, curve.getPoints(17), trace.width, 'contextPath', .26);
+    }
+  }
+  context.traverse((part) => {
+    part.userData.previewContext = true;
+    part.castShadow = false;
+    part.receiveShadow = false;
+  });
+}
+
+function registeredContext(root, survey, routes) {
+  const context = group(root, 'Surrounding site');
+  const grade = survey.terrain;
+  const positions = [];
+  const indices = [];
+  const gates = routes.filter(({ crossing }) => crossing === 'tunnel').flatMap(({ centers, covered, settings }) =>
+    centers.filter((point, i) => (i < covered[0] || i > covered.at(-1)) &&
+      point.y < surveyedGrade(survey, point.x, point.z) - .23 &&
+      point.y > surveyedGrade(survey, point.x, point.z) - 4)
+      .map((point) => ({ point, width: settings.width })));
+  const count = gates.length ? grade.n * 2 - 1 : grade.n;
+  const interval = grade.extent * 2 / (count - 1);
+  for (let x = 0; x < count; x += 1) {
+    for (let z = 0; z < count; z += 1) {
+      const i = x * count + z;
+      const X = x * interval - grade.extent;
+      const Z = z * interval - grade.extent;
+      positions.push(X, surveyedGrade(survey, X, Z) - .14, Z);
+      if (x && z && !gates.some(({ point, width }) =>
+        Math.hypot(X - interval / 2 - point.x, Z - interval / 2 - point.z) < width * .55 + interval * .49)) {
+        indices.push(i, i - count, i - 1, i - 1, i - count, i - count - 1);
+      }
+    }
+  }
+  function contextMesh({ positions, indices }, material, name) {
+    if (!indices.length) return;
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    mesh(context, geo, material, name);
+  }
+  contextMesh({ positions, indices }, 'contextGround', 'West Village terrain');
+  contextMesh(survey.water, 'river', 'Bow River');
+  for (const [key, { mesh: path }] of Object.entries(survey.tiers)) {
+    contextMesh(path, `context${tiers[key].label}`, `${tiers[key].label} network · Studio III trace`);
+  }
+  context.traverse((part) => {
+    part.userData.previewContext = true;
+    part.castShadow = false;
+    part.receiveShadow = false;
+  });
+}
+
+function buildTunnel(parent, centers, settings, detailing, covered) {
+  const tunnel = group(parent, 'Recessed passage');
+  const height = detailing.headroom / 10;
+  const width = settings.width;
+  const liner = .32 + detailing.depth / 350;
+  const from = Math.max(1, covered[0] - 1);
+  const to = Math.min(centers.length - 2, covered.at(-1) + 1);
+  const profiles = [];
+  for (let row = from; row <= to; row += 1) {
+    const axis = rowSides(centers, row);
+    const root = centers[row];
+    const shell = (outer) => {
+      const radius = width / 2 + (outer ? liner : 0);
+      const rise = Math.min(width * .34, height * .55);
+      const spring = height;
+      const crown = Array.from({ length: 13 }, (_, index) => {
+        const angle = index / 12 * Math.PI;
+        return root.clone().addScaledVector(axis, -Math.cos(angle) * radius).setY(root.y + spring + Math.sin(angle) * (rise + (outer ? liner : 0)));
+      });
+      return [
+        root.clone().addScaledVector(axis, -radius).setY(root.y - .25),
+        ...crown, root.clone().addScaledVector(axis, radius).setY(root.y - .25),
+      ];
+    };
+    profiles.push([...shell(true), ...shell(false).reverse()]);
+  }
+  loft(tunnel, profiles, 'shade', 'Arched tunnel lining');
+  for (const row of [from, to]) {
+    const frame = group(tunnel, 'Portal');
+    const side = rowSides(centers, row);
+    for (const sign of [-1, 1]) {
+      const foot = centers[row].clone().addScaledVector(side, sign * (width * .5 + liner));
+      beam(frame, foot, foot.clone().setY(foot.y + height), liner * 2, 'clay', 'Portal jamb');
+    }
+  }
+}
+
 function addSiteRoutes(root, type, iteration, dimensions, base, landings) {
   const siteId = sites[iteration.site] ? iteration.site : sites[type] ? type : 'junction';
   const site = sites[siteId];
+  const survey = surveyFor(type);
   const defaults = routeDefaults(siteId);
   const research = { ...researchDefaults, ...iteration.research };
   const network = group(root, 'Site network');
   const paths = [];
-  const planWidth = dimensions.width * (type === 'tower' ? 1.44 : 1.34);
-  const planDepth = dimensions.depth * (type === 'tower' ? 1.58 : 1.38);
-  const routes = Object.entries(site.traces).map(([tier, trace]) => {
+  const fixed = formDetails(type)?.defaults ?? { width: dimensions.networkWidth, depth: dimensions.networkDepth };
+  const planWidth = fixed.width * (type === 'tower' ? 1.44 : 1.34);
+  const planDepth = fixed.depth * (type === 'tower' ? 1.58 : 1.38);
+  const detailing = iteration.detailing;
+  const routes = Object.entries(site.traces).map(([tier, baseTrace]) => {
+    const trace = { ...baseTrace, registered: survey?.tiers[tier] };
     const settings = { ...defaults[tier], ...iteration.routes?.[tier] };
+    if (settings.mode === 'off') settings.mode = defaults[tier].mode;
+    const requestedCrossing = detailing?.crossings[tier] ?? 'original';
+    let crossing = requestedCrossing;
+    if (crossing === 'tunnel') settings.pattern = 'through';
     const last = trace.points.at(-1);
     const destination = type === 'tower' ? settings.program : tier;
     const landing = landings?.[destination] ?? new T.Vector3(last[0] * dimensions.width * .36, base + .1, last[1] * dimensions.depth * .36);
-    const centers = routeCenters(trace, settings, planWidth, planDepth, landing);
-    return { trace, tier, settings, landing, centers, program: towerPrograms[destination] };
+    const proposed = routeCenters(trace, settings, planWidth, planDepth, landing);
+    if (survey && ['ramp', 'terrace', 'fabric'].includes(settings.mode) && crossing === 'original') {
+      for (let i = 1; i < proposed.length - 1; i += 1) {
+        if (i === 32) continue;
+        const point = proposed[i];
+        const grade = surveyedGrade(survey, point.x, point.z) + .12;
+        const blend = Math.max(0, Math.min(1, i / 5, (proposed.length - 1 - i) / 5, Math.abs(i - 32) / 5));
+        point.y += Math.max(0, grade - point.y) * blend;
+      }
+    }
+    const values = { ...climateDefaults, ...iteration.climate };
+    if (values.sunRoute || values.windRoute) {
+      const weather = climateAt(values);
+      const bend = new T.Vector3(...weather.sun).multiplyScalar(values.sunRoute / 100);
+      bend.addScaledVector(new T.Vector3(...weather.wind), -values.windRoute / 100);
+      bend.y = 0;
+      const anchorIndex = 32;
+      const reach = Math.min(planWidth, planDepth) * .16;
+      for (let i = 1; i < proposed.length - 1; i += 1) {
+        if (i === anchorIndex) continue;
+        const t = i < anchorIndex ? i / anchorIndex : (i - anchorIndex) / (proposed.length - 1 - anchorIndex);
+        proposed[i].addScaledVector(bend, Math.sin(Math.PI * t) ** 2 * reach);
+      }
+    }
+    const exit = settings.pattern === 'through' ? networkPort(trace, planWidth, planDepth, true) : undefined;
+    let centers = detailedRoute(proposed, crossing, detailing, !!exit, (point) => surveyedGrade(survey, point.x, point.z), settings.width);
+    let covered = [];
+    if (crossing === 'tunnel') {
+      const crown = detailing.headroom / 10 + Math.min(settings.width * .34, detailing.headroom * .055) + .32 + detailing.depth / 350;
+      let streak = [];
+      for (let i = 1; i < centers.length - 1; i += 1) {
+        const { x, y, z } = centers[i];
+        if (y + crown + detailing.cover / 10 - .18 <= surveyedGrade(survey, x, z)) {
+          streak.push(i);
+          if (streak.length > covered.length) covered = [...streak];
+        } else streak = [];
+      }
+      if (covered.length < 3) {
+        crossing = 'original';
+        centers = proposed;
+      }
+    }
+    return { trace, tier, settings, landing, centers, crossing, requestedCrossing, covered, exit, program: towerPrograms[destination] };
   });
   if (type === 'tower') {
     const terraces = root.getObjectByName('Courtyard terraces');
@@ -653,26 +958,57 @@ function addSiteRoutes(root, type, iteration, dimensions, base, landings) {
       }
     }
   }
-  for (const { trace, tier, settings, landing, centers, program } of routes) {
+  const measurements = [];
+  for (const { trace, tier, settings, landing, centers, crossing, requestedCrossing, covered, exit, program } of routes) {
     paths.push({
       tier, points: centers.map(({ x, z }) => [x, z]), mode: settings.mode,
       landing: [landing.x, landing.z], height: landing.y, program,
+      port: centers[0].toArray(), endPort: exit?.toArray(),
     });
     if (settings.mode === 'off') continue;
     const approach = group(network, `${tiers[tier].label} network - ${trace.label}`);
     const flow = program ? group(approach, program) : approach;
-    buildDeck(flow, centers, settings.width, tier, settings.mode === 'bridge' ? .72 : .32, {
+    const deckDepth = detailing ? detailing.depth / 100 : settings.mode === 'bridge' ? .72 : .32;
+    buildDeck(flow, centers, settings.width, tier, deckDepth, {
       location: settings.pattern === 'through' ? 32 / (centers.length - 1) : 1,
-      encounter: research.encounter / 100, threshold: research.threshold / 100,
+      encounter: research.encounter / 100, threshold: research.threshold / 100, boundaryWidth: trace.width, exit: !!exit,
     });
-    if (settings.mode === 'fabric') addCanopy(flow, centers, settings);
-    if (settings.mode === 'bridge') {
-      const supports = group(approach, 'Supports');
-      for (const row of [3, 9, 15, 21]) {
-        const point = centers[Math.round(row / 24 * (centers.length - 1))];
-        if (point.y <= .1) continue;
-        beam(supports, point.clone().setY(-.75), point, Math.max(.55, settings.width * .105), 'shade', 'Pier');
+    if (settings.mode === 'fabric' && crossing !== 'tunnel') addCanopy(flow, centers, settings);
+    if (crossing === 'tunnel') {
+      buildTunnel(flow, centers, settings, detailing, covered);
+      const branch = group(flow, 'Programme connection');
+      const start = centers[32];
+      if (landing.distanceTo(start) > .5) {
+        const near = centers[24].clone();
+        const side = rowSides(centers, 32);
+        near.addScaledVector(side, settings.width);
+        near.y = (start.y + landing.y) / 2;
+        const stations = new T.CatmullRomCurve3([start.clone(), near, landing.clone()]).getPoints(20);
+        buildDeck(branch, stations, settings.width * .65, 'path', deckDepth);
       }
+    }
+    if (crossing !== 'tunnel' && (settings.mode === 'bridge' || crossing === 'elevated' || detailing)) {
+      const supports = group(approach, 'Supports');
+      const points = detailing
+        ? supportStations(centers, detailing.span)
+        : [3, 9, 15, 21].map((row) => centers[Math.round(row / 24 * (centers.length - 1))]);
+      for (const point of points) {
+        if (point.y <= .1) continue;
+        beam(supports, point.clone().setY(surveyedGrade(survey, point.x, point.z)), point, Math.max(.55, settings.width * .105), 'shade', 'Pier');
+      }
+    }
+    {
+      const obstacles = [];
+      const form = root.getObjectByName(type === 'imported' ? 'Imported form' : 'Form');
+      form?.traverse((part) => { if (part.isMesh) obstacles.push(part); });
+      const geometry = overheadClearance(centers.slice(4, -4), obstacles);
+      measurements.push({
+        tier, crossing, requestedCrossing, ...routeMeasurements(centers), ...geometry,
+        headroom: crossing === 'tunnel' ? detailing.headroom / 10 : null,
+        cut: settings.pattern === 'through',
+        sourceElevation: centers[0].y,
+        exitElevation: exit?.y,
+      });
     }
     if (research.patina > 0) {
       const finish = group(flow, 'Patina');
@@ -682,14 +1018,83 @@ function addSiteRoutes(root, type, iteration, dimensions, base, landings) {
       loft(finish, [profiles(.9, position.y + .01), profiles(1, position.y + .06)], 'patina', 'Weathering band', true);
     }
   }
-  root.userData.sitePlan = { paths, width: dimensions.width, depth: dimensions.depth, name: site.name };
+  root.userData.sitePlan = { paths, width: dimensions.width, depth: dimensions.depth, name: site.name, parcel: survey?.polygon };
+  root.userData.buildMeasurements = measurements;
+  siteContext(root, routes, planWidth, planDepth, siteId);
+  if (detailing) cutPortalGround(root, routes);
+}
+
+function clipParcelCell(ring, x0, x1, z0, z1) {
+  let points = ring;
+  for (const [axis, edge, sign] of [[0, x0, 1], [0, x1, -1], [1, z0, 1], [1, z1, -1]]) {
+    const clipped = [];
+    for (let i = 0; i < points.length; i += 1) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      const insideA = (a[axis] - edge) * sign >= 0;
+      const insideB = (b[axis] - edge) * sign >= 0;
+      if (insideA) clipped.push(a);
+      if (insideA !== insideB) {
+        const t = (edge - a[axis]) / (b[axis] - a[axis]);
+        clipped.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    }
+    points = clipped;
+  }
+  return points;
+}
+
+function cutPortalGround(root, routes) {
+  const tunnels = routes.filter(({ crossing }) => crossing === 'tunnel');
+  if (!tunnels.length) return;
+  const terrain = root.getObjectByName('Terrain');
+  for (const name of ['Site datum', 'Site section']) {
+    const slab = terrain.getObjectByName(name);
+    if (!slab) continue;
+    const parcel = slab.userData.parcelSlab;
+    const extent = new T.Box3().setFromBufferAttribute(slab.geometry.getAttribute('position'));
+    const size = extent.getSize(new T.Vector3());
+    const { width, height, depth } = slab.geometry.parameters ?? { width: size.x, height: size.y, depth: size.z };
+    const cells = 24;
+    const dx = width / cells;
+    const dz = depth / cells;
+    const xMin = parcel ? extent.min.x : -width / 2;
+    const zMin = parcel ? extent.min.z : -depth / 2;
+    for (let row = 0; row < cells; row += 1) {
+      let run = null;
+      const z = zMin + (row + .5) * dz;
+      function close(end) {
+        if (run === null) return;
+        const w = (end - run) * dx;
+        const finish = name === 'Site datum' ? 'ground' : 'earth';
+        if (parcel) {
+          const points = clipParcelCell(parcel.points, xMin + run * dx, xMin + end * dx, z - dz / 2, z + dz / 2);
+          if (points.length >= 3) loft(terrain, [parcel.bottom, parcel.top].map((y) => points.map(([x, z]) => new T.Vector3(x, y, z))),
+            finish, 'Cut ground', true);
+        } else box(terrain, xMin + run * dx + w / 2, slab.position.y, z, w, height, dz, finish, 'Cut ground');
+        run = null;
+      }
+      for (let column = 0; column < cells; column += 1) {
+        const x = xMin + (column + .5) * dx;
+        const world = terrain.localToWorld(new T.Vector3(x, parcel?.top ?? slab.position.y + height / 2, z));
+        const cut = tunnels.some(({ centers, settings }) => centers.some((point) =>
+          point.y < world.y && point.y > -5.6 &&
+          Math.hypot(world.x - point.x, world.z - point.z) < settings.width * .64 + Math.min(dx, dz) * .4));
+        if (cut) close(column);
+        else run ??= column;
+      }
+      close(cells);
+    }
+    terrain.remove(slab);
+    slab.geometry.dispose();
+  }
 }
 
 function addClimateResponses(root, iteration) {
   const settings = { ...climateDefaults, ...iteration.climate };
   const climate = climateAt(settings);
   root.userData.solarLight = settings.shadows ? climate.sun : null;
-  if (![settings.shade, settings.wind, settings.enclosure].some(Boolean)) return;
+  if (![settings.shade, settings.glazing, settings.wind, settings.enclosure].some(Boolean)) return;
   const landings = root.userData.sitePlan.paths.filter((path) => path.mode !== 'off');
   if (!landings.length) return;
   const climateForms = group(root, 'Climate response');
@@ -703,12 +1108,50 @@ function addClimateResponses(root, iteration) {
     const horizontal = Math.hypot(east, south);
     const direction = new T.Vector3(east / Math.max(.001, horizontal), 0, south / Math.max(.001, horizontal));
     const width = 5 + settings.shade * .065;
-    const overhang = 1.3 + settings.shade * .065 * (1 - Math.min(1, Math.abs(climate.altitude) / 100));
+    const overhang = 1.3 + settings.shade * .16 * (1 - Math.min(1, Math.abs(climate.altitude) / 100));
     const start = new T.Vector3(x, height, z).addScaledVector(direction, -overhang * .18);
     const end = new T.Vector3(x, height, z).addScaledVector(direction, overhang);
     const canopy = group(climateForms, 'Solar canopy');
     const centers = linkCenters(start, end, { mode: 'fabric', sweep: settings.shade * .21 });
     addCanopy(canopy, centers, { mode: 'fabric', width, crown: .75 + settings.shade * .025, tension: 76, pressure: 30, sag: 20 });
+  }
+  if (settings.glazing && climate.altitude > 0) {
+    const glazing = [];
+    root.getObjectByName('Form')?.traverse((part) => {
+      if (part.isMesh && part.userData.finish === 'glass') glazing.push(part);
+    });
+    const toward = new T.Vector3(...climate.sun).setY(0).normalize();
+    const across = new T.Vector3(toward.z, 0, -toward.x);
+    if (glazing.length) {
+      root.updateMatrixWorld(true);
+      const extent = new T.Box3().makeEmpty();
+      for (const part of glazing) extent.union(new T.Box3().setFromObject(part));
+      const center = extent.getCenter(new T.Vector3());
+      const size = extent.getSize(new T.Vector3());
+      const frontage = size.x * Math.abs(across.x) + size.z * Math.abs(across.z);
+      const reach = size.length();
+      const ray = new T.Raycaster();
+      const facade = group(climateForms, 'Solar window louvers');
+      const bands = Math.min(7, Math.max(3, Math.ceil(size.y / 16)));
+      const projection = .24 + settings.glazing / 100 * (3.7 - Math.min(1, climate.altitude / 90));
+      for (let row = 0; row < bands; row += 1) {
+        for (let bay = -2; bay <= 2; bay += 1) {
+          const origin = center.clone().setY(extent.min.y + size.y * ((row + .65) / bands))
+            .addScaledVector(toward, reach).addScaledVector(across, bay * frontage * .16);
+          ray.set(origin, toward.clone().negate());
+          const hit = ray.intersectObjects(glazing, false)[0];
+          if (!hit || !hit.face) continue;
+          const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).setY(0).normalize();
+          if (normal.dot(toward) < 0) normal.negate();
+          if (normal.lengthSq() < .5) continue;
+          const location = hit.point.clone().addScaledVector(normal, projection / 2);
+          const panel = box(facade, location.x, location.y + .26, location.z,
+            Math.max(.65, Math.min(9, frontage * .145)), .14, projection, 'edge', 'External glazing shade');
+          panel.rotation.y = Math.atan2(normal.x, normal.z);
+          panel.rotateX(-Math.min(.49, Math.max(.04, climate.altitude * Math.PI / 580)));
+        }
+      }
+    }
   }
   if (settings.wind) {
     const { landing: [x, z], height } = closest(climate.wind);
@@ -716,14 +1159,14 @@ function addClimateResponses(root, iteration) {
     const side = new T.Vector3(upwind.z, 0, -upwind.x);
     const screen = group(climateForms, 'Windward screen');
     const extent = 3 + settings.wind * .07;
-    const density = Math.round(4 + settings.wind / 9);
+    const density = Math.max(3, Math.round((5 + settings.wind / 5) * (1 - settings.porosity / 110)));
     for (let i = 0; i < density; i += 1) {
       const fraction = i / (density - 1) - .5;
       const base = new T.Vector3(x, height, z).addScaledVector(upwind, 2.3 + 3.4 * fraction ** 2)
         .addScaledVector(side, extent * fraction);
       const head = base.clone().add(new T.Vector3(0, 1.75 + climate.windSpeed * settings.wind / 1200, 0));
       head.addScaledVector(upwind, -.36 * fraction);
-      beam(screen, base, head, .12 + settings.wind * .003, 'shade', 'Porous wind baffle');
+      beam(screen, base, head, .16 + settings.wind * (1 - settings.porosity / 110) * .006, 'shade', 'Porous wind baffle');
     }
   }
   if (settings.enclosure) {
@@ -739,11 +1182,53 @@ function addClimateResponses(root, iteration) {
   }
 }
 
+function addBuildingFrame(root, type, build) {
+  if (!build || build.system === 'off') return;
+  const elements = {
+    arena: ['Canopy'],
+    casino: ['Cultural centre', 'Casino'],
+    tower: ['West tower', 'East tower'],
+    custom: ['Form'],
+    imported: ['Imported form'],
+  };
+  const frame = group(root, 'Building load path');
+  for (const item of elements[type]) {
+    const volume = root.getObjectByName(item);
+    if (!volume) continue;
+    const bounds = new T.Box3().setFromObject(volume);
+    const size = bounds.getSize(new T.Vector3());
+    const center = bounds.getCenter(new T.Vector3());
+    const structure = group(frame, item === 'Form' ? 'Massing' : item + ' supports');
+    const footing = group(structure, 'Foundations');
+    const height = Math.max(1, bounds.max.y - .6);
+    const span = build.span;
+    const thickness = build.column / 100;
+    const count = Math.min(22, Math.max(4, Math.ceil((size.x + size.z) * 1.15 / span)));
+    const roof = type === 'arena' ? Math.max(2, bounds.min.y + size.y * .42) : .5 + height * (type === 'tower' ? .28 : .55);
+    for (let i = 0; i < count; i += 1) {
+      const angle = i * tau / count;
+      const dx = Math.cos(angle);
+      const dz = Math.sin(angle);
+      const foot = new T.Vector3(center.x + dx * size.x * .35, -.78, center.z + dz * size.z * .35);
+      const head = new T.Vector3(center.x + dx * size.x * (type === 'arena' ? .407 : .30),
+        roof, center.z + dz * size.z * (type === 'arena' ? .407 : .30));
+      beam(structure, foot, head, thickness, 'shade', 'Primary column');
+      box(footing, foot.x, -.91, foot.z, thickness * 2.7, .41, thickness * 2.7, 'clay', 'Pad footing');
+    }
+    if (build.system === 'core' && type !== 'arena') {
+      const coreHeight = height * (type === 'tower' ? .86 : .63);
+      box(structure, center.x, coreHeight / 2 - .65, center.z, Math.max(.9, size.x * .18), coreHeight,
+        Math.max(.9, size.z * .23), 'clay', 'Conceptual shear core');
+    }
+  }
+}
+
 export function measure(object) {
   return new T.Box3().setFromObject(object).getSize(new T.Vector3());
 }
 
-export function buildModel(iteration, imported) {
+export function buildModel(iteration, imported, detailing) {
+  iteration = { ...iteration, detailing };
   const root = new T.Group();
   root.name = 'Building';
   const research = { ...researchDefaults, ...iteration.research };
@@ -764,23 +1249,43 @@ export function buildModel(iteration, imported) {
     const min = new T.Box3().setFromObject(mass).min.y;
     mass.position.y = base - min;
     root.userData.size = size;
-    addSiteRoutes(root, 'imported', iteration, { width: Math.max(2, size.x), depth: Math.max(2, size.z) }, base);
+    const source = measure(imported);
+    addSiteRoutes(root, 'imported', iteration, {
+      width: Math.max(2, size.x), depth: Math.max(2, size.z), networkWidth: Math.max(2, source.x), networkDepth: Math.max(2, source.z),
+    }, base);
     addClimateResponses(root, iteration);
+    addBuildingFrame(root, 'imported', detailing);
     return root;
   }
-  const base = groundConnection(root, p, iteration.grounding, iteration.preset);
-  const form = group(root, 'Form');
+  const fit = fitParcel(iteration.preset, p.width, p.depth);
+  root.userData.parcelFit = fit;
+  p.width = fit.width;
+  p.depth = fit.depth;
+  const assembly = group(root, 'Parcel assembly');
+  assembly.rotation.y = -fit.angle;
+  const base = groundConnection(assembly, p, iteration.grounding, iteration.preset);
+  const form = group(assembly, 'Form');
   const build = { arena: stadium, casino, tower, custom: customMassing }[iteration.preset];
   const landings = build(form, p, base, iteration);
+  if (landings) for (const point of Object.values(landings)) point.applyAxisAngle(new T.Vector3(0, 1, 0), -fit.angle);
   addSiteRoutes(root, iteration.preset, iteration, p, base, landings);
-  root.userData.sitePlan.courtyard = form.userData.courtyard;
+  const court = form.userData.courtyard;
+  if (court) {
+    const center = new T.Vector3(court.x, 0, court.z).applyAxisAngle(new T.Vector3(0, 1, 0), -fit.angle);
+    root.userData.sitePlan.courtyard = { ...court, x: center.x, z: center.z };
+  }
+  root.userData.towerFit = form.userData.towerFit;
+  root.userData.arenaFit = form.userData.arenaFit;
+  root.userData.casinoFit = form.userData.casinoFit;
   addClimateResponses(root, iteration);
   root.userData.size = measure(form);
+  if (iteration.preset !== 'tower') addBuildingFrame(root, iteration.preset, detailing);
   return root;
 }
 
 export function disposeModel(model) {
   if (!model) return;
+  clearMaterialStudy(model);
   model.traverse((object) => {
     if (object.isMesh && !object.userData.sharedGeometry) object.geometry.dispose();
   });

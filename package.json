@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "vendor": "esbuild three-vendor.js --bundle --minify --format=esm --legal-comments=inline --outfile=vendor/three.js && cp node_modules/three/LICENSE vendor/THREE-LICENSE.txt && cp node_modules/rhino3dm/rhino3dm.module.min.js vendor/rhino3dm.js && cp node_modules/rhino3dm/rhino3dm.wasm vendor/rhino3dm.wasm",
+    "test": "node --test",
     "start": "python3 -m http.server 3000 --bind 127.0.0.1"
   },
   "dependencies": {

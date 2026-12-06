@@ -8,7 +8,6 @@ export const linkForms = {
   bubble: 'Inflated membrane',
 };
 export const routeForms = {
-  off: 'Disconnected',
   ramp: 'Continuous ramp',
   terrace: 'Terraced approach',
   bridge: 'Elevated deck',
@@ -84,7 +83,7 @@ export const sites = {
 export function routeDefaults(site) {
   return Object.fromEntries(Object.entries(sites[site].traces).map(([tier, trace]) => [tier, {
     mode: trace.mode, pattern: trace.pattern ?? 'direct', program: trace.program, turn: 45,
-    width: trace.width, elevation: trace.elevation, sweep: trace.sweep, bearing: 0,
+    width: trace.width, elevation: trace.elevation, gradeBias: 0, sweep: trace.sweep, bearing: 0,
     crown: 3, tension: 60, pressure: 28, sag: 25,
   }]));
 }
@@ -104,7 +103,7 @@ export const shapeSettings = [
 ];
 export const approachSettings = [
   ['width', 'Path width', 2, 16, 'm'],
-  ['elevation', 'Network elevation', -2, 14, 'm'],
+  ['gradeBias', 'Interior grade bias', -8, 8, 'm'],
   ['bearing', 'Approach rotation', -35, 35, '°'],
   ['sweep', 'Approach sweep', -35, 35, '%'],
   ['turn', 'Orbit around building', -100, 100, '%'],
@@ -122,16 +121,25 @@ export function frameBetween(start, end) {
   return { side, span: start.distanceTo(end) };
 }
 
+export function networkPort(trace, width, depth, opposite = false, datum = -.75) {
+  if (trace.registered) return new T.Vector3(...(opposite ? trace.registered.exit : trace.registered.port));
+  const [x, z] = opposite ? (trace.exit ?? trace.points[0].map((value) => -value)) : trace.points[0];
+  return new T.Vector3(x * width * .5, datum + trace.elevation, z * depth * .5);
+}
+
 export function routeCenters(trace, settings, width, depth, landing, datum = -.75) {
   const angle = settings.bearing * Math.PI / 180;
+  const port = networkPort(trace, width, depth, false, datum);
+  const level = port.y;
   const stations = trace.points.map(([x, z], index) => {
-    const px = x * width * .5;
-    const pz = z * depth * .5;
-    const turn = angle * (1 - index * .3);
-    return new T.Vector3(px * Math.cos(turn) - pz * Math.sin(turn), datum + settings.elevation,
+    if (!index) return port.clone();
+    const inward = index === 1 ? .84 : .65;
+    const px = trace.registered ? port.x * inward : x * width * .5;
+    const pz = trace.registered ? port.z * inward : z * depth * .5;
+    const turn = angle * (index - 1) * .65;
+    return new T.Vector3(px * Math.cos(turn) - pz * Math.sin(turn), level,
       px * Math.sin(turn) + pz * Math.cos(turn));
   });
-  const level = stations[0].y;
   const bend = frameBetween(stations[0], landing).side.multiplyScalar(settings.sweep * Math.min(width, depth) / 160);
   const approach = stations[2];
   if (settings.pattern === 'wrap' || settings.pattern === 'spiral') {
@@ -152,19 +160,19 @@ export function routeCenters(trace, settings, width, depth, landing, datum = -.7
       const point = curve.getPoint(t).addScaledVector(bend, Math.sin(Math.PI * t));
       const grade = t * t * (3 - 2 * t);
       const step = Math.floor(t * 8) / 8 + Math.max(0, (t * 8 % 1) - .55) / .45 / 8;
-      point.y = level + (target.y - level) * (settings.mode === 'terrace' ? step : grade);
+      point.y = level + (target.y - level) * (settings.mode === 'terrace' ? step : grade)
+        + Math.sin(Math.PI * t) ** 2 * settings.gradeBias * .65;
       return point;
     });
   }
   const entry = approachTo(landing);
   if (settings.pattern !== 'through') return entry;
-  const axis = new T.Vector3(approach.x, 0, approach.z);
-  const exit = axis.multiplyScalar(-1.32).setY(level);
+  const exit = networkPort(trace, width, depth, true, datum);
   const passage = new T.CatmullRomCurve3([landing.clone(), new T.Vector3(0, landing.y, 0), exit]);
   for (let i = 1; i <= 22; i += 1) {
     const t = i / 22;
     const point = passage.getPoint(t);
-    point.y = landing.y + (level - landing.y) * t * t * (3 - 2 * t);
+    point.y = landing.y + (exit.y - landing.y) * t * t * (3 - 2 * t);
     entry.push(point);
   }
   return entry;

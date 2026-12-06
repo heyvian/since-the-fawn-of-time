@@ -2,6 +2,33 @@ import * as T from './vendor/three.js';
 
 export const initialView = () => ({ azimuth: .60, elevation: .63, zoom: 1 });
 
+function cutEdges(model, cut) {
+  const positions = [];
+  const points = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+  const meeting = new T.Vector3();
+  model.updateMatrixWorld(true);
+  model.traverse((part) => {
+    if (!part.isMesh || part.userData.previewContext) return;
+    const attr = part.geometry.getAttribute('position');
+    const index = part.geometry.index;
+    for (let i = 0; i + 2 < (index?.count ?? attr.count); i += 3) {
+      for (let j = 0; j < 3; j += 1) points[j].fromBufferAttribute(attr, index ? index.getX(i + j) : i + j).applyMatrix4(part.matrixWorld);
+      const crossing = [];
+      for (let j = 0; j < 3; j += 1) {
+        const a = points[j];
+        const b = points[(j + 1) % 3];
+        if ((a.z < cut) === (b.z < cut)) continue;
+        meeting.copy(a).lerp(b, (cut - a.z) / (b.z - a.z));
+        crossing.push(meeting.x, meeting.y, cut - .002);
+      }
+      if (crossing.length === 6) positions.push(...crossing);
+    }
+  });
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
+
 export function createViewer() {
   let renderer;
   try {
@@ -26,14 +53,15 @@ export function createViewer() {
   key.shadow.bias = -.00025;
   scene.add(key, key.target);
 
+  const cutLine = new T.LineBasicMaterial({ color: '#552a3b' });
   const clear = (canvas) => canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
 
-  function draw(canvas, model, view, thumbnail = false) {
+  function draw(canvas, model, view, thumbnail = false, options = {}) {
     const { clientWidth, clientHeight } = canvas;
-    if (!clientWidth || !clientHeight || !model) return;
+    if ((!clientWidth || !clientHeight) && !options.width || !model) return;
     const ratio = Math.min(devicePixelRatio || 1, 1.6);
-    const width = Math.round(clientWidth * ratio);
-    const height = Math.round(clientHeight * ratio);
+    const width = options.width ?? Math.round(clientWidth * ratio);
+    const height = options.height ?? Math.round(clientHeight * ratio);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -42,7 +70,10 @@ export function createViewer() {
       renderer.setSize(width, height, false);
     }
     scene.add(model);
-    const bounds = new T.Box3().setFromObject(model);
+    const bounds = new T.Box3().makeEmpty();
+    for (const part of model.children) {
+      if (!part.userData.previewContext) bounds.union(new T.Box3().setFromObject(part));
+    }
     const center = bounds.getCenter(new T.Vector3());
     const size = bounds.getSize(new T.Vector3());
     const radius = Math.max(1, size.length() * .5);
@@ -83,11 +114,33 @@ export function createViewer() {
     Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, near: .01, far: radius * 6 });
     key.shadow.camera.updateProjectionMatrix();
 
+    let lines;
+    const contextGroup = model.getObjectByName('Surrounding site');
+    const contextVisible = contextGroup?.visible;
+    if (options.cut !== undefined) {
+      if (contextGroup) contextGroup.visible = false;
+      renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 0, -1), options.cut)];
+      lines = new T.LineSegments(cutEdges(model, options.cut), cutLine);
+      scene.add(lines);
+    }
     renderer.render(scene, camera);
+    renderer.clippingPlanes = [];
+    if (contextGroup) contextGroup.visible = contextVisible;
+    if (lines) {
+      scene.remove(lines);
+      lines.geometry.dispose();
+    }
     const context = canvas.getContext('2d');
     clear(canvas);
     context.drawImage(renderer.domElement, 0, 0);
     scene.remove(model);
+    const projection = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const project = (x, y, z) => {
+      const point = new T.Vector3(x, y, z).applyMatrix4(projection);
+      return [(point.x + 1) * width / 2, (1 - point.y) * height / 2];
+    };
+    project.unitsPerPixel = half * 2 / height;
+    return project;
   }
 
   return { clear, draw };

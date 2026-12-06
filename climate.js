@@ -10,12 +10,16 @@ const weather = [
 export const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const compass = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const radians = Math.PI / 180;
-export const climateDefaults = { month: 6, hour: 13, north: 0, shade: 0, wind: 0, enclosure: 0, shadows: false };
+export const climateDefaults = { month: 6, hour: 13, north: 0, shade: 0, glazing: 0, wind: 0, porosity: 40, enclosure: 0, sunRoute: 0, windRoute: 0, shadows: false };
 export const climateControls = [
   ['hour', 'Solar study hour (MST)', 6, 21, ':00'],
   ['north', 'North rotation', -180, 180, '°'],
   ['shade', 'Solar canopy projection', 0, 100, '%'],
+  ['glazing', 'Window shade depth', 0, 100, '%'],
   ['wind', 'Windbreak coverage', 0, 100, '%'],
+  ['porosity', 'Wind screen openness', 10, 85, '%'],
+  ['sunRoute', 'Path sun preference', -100, 100, '%'],
+  ['windRoute', 'Path leeward preference', -100, 100, '%'],
   ['enclosure', 'Cold-weather enclosure', 0, 100, '%'],
 ];
 

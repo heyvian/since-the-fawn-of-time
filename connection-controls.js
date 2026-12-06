@@ -99,7 +99,7 @@ export function renderConnectionControls(iteration, slider, changed) {
   const site = sites[iteration.site];
   document.querySelector('#site-name').textContent = site.name;
   const panels = Object.entries(iteration.routes).map(([key, settings]) => {
-    const { panel, fields } = inspector(`route-${key}`, `${tiers[key].label} network`, site.traces[key].label, tiers[key].color);
+    const { panel, fields } = inspector(`route-${key}`, `${tiers[key].label} network`, `${site.traces[key].label} · Fixed site-network tie-in`, tiers[key].color);
     const prefix = `route-${key}`;
     function select(property, label, choices) {
       const id = `${prefix}-${property}`;
@@ -147,7 +147,13 @@ export function drawSitePlan(plan, canvas = document.querySelector('#site-plan')
   const d = plan.depth * scale * .74;
   context.lineWidth = 1.75;
   context.beginPath();
-  context.roundRect(-w / 2, -d / 2, w, d, Math.min(w, d) * .25);
+  if (plan.parcel) {
+    for (const [i, [x, z]] of plan.parcel.entries()) {
+      if (i === 0) context.moveTo(x * scale, z * scale);
+      else context.lineTo(x * scale, z * scale);
+    }
+    context.closePath();
+  } else context.roundRect(-w / 2, -d / 2, w, d, Math.min(w, d) * .25);
   context.fill();
   context.stroke();
   context.restore();

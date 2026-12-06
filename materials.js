@@ -1,0 +1,145 @@
+import { Color, MeshStandardMaterial } from './vendor/three.js';
+
+export const zones = {
+  envelope: 'Envelope',
+  structure: 'Structure',
+  glazing: 'Glazing',
+  canopy: 'Roofs and membranes',
+  ground: 'Public ground',
+  circulation: 'Bridges and paths',
+  patina: 'Contact surfaces',
+};
+
+const finishes = {
+  limestone: ['Honed limestone', '#dbcea9', .79, .03, 'stone'],
+  concrete: ['Board-formed concrete', '#c4bbb0', .84, .02, 'boards'],
+  terracotta: ['Fired terracotta', '#ac563c', .83, .02, 'ribs'],
+  timber: ['Oiled cedar', '#9c633c', .66, .02, 'boards'],
+  bronze: ['Oxidized bronze', '#55776e', .48, .51, 'stone'],
+  weathering: ['Weathering steel', '#8f4a31', .76, .38, 'stone'],
+  aluminum: ['Brushed aluminum', '#a8b7bc', .43, .58, 'ribs'],
+  clear: ['Blue-grey glazing', '#557f94', .19, .2, 'plain'],
+  frit: ['Fritted glazing', '#a5b8ad', .37, .15, 'weave'],
+  canvas: ['Woven membrane', '#e8d7be', .82, .01, 'weave'],
+  asphalt: ['Dark aggregate', '#575453', .96, .01, 'stone'],
+  pavers: ['Sandstone pavers', '#c49d73', .83, .01, 'pavers'],
+  precast: ['Light precast', '#e5ded0', .65, .02, 'stone'],
+};
+export const finishCatalog = Object.fromEntries(Object.entries(finishes).map(([key, value]) => [key, {
+  label: value[0], color: value[1], roughness: value[2], metalness: value[3], pattern: value[4],
+}]));
+
+export const palettes = {
+  threshold: {
+    label: 'Threshold · stone and bronze',
+    note: 'A pale envelope frames darker entrances. Bronze and paving register repeated contact at the threshold.',
+    zones: { envelope: 'limestone', structure: 'bronze', glazing: 'clear', canopy: 'canvas', ground: 'pavers', circulation: 'weathering', patina: 'bronze' },
+  },
+  encounter: {
+    label: 'Encounter · terracotta and timber',
+    note: 'Terracotta marks public rooms. Timber identifies shared links and gathering places.',
+    zones: { envelope: 'terracotta', structure: 'weathering', glazing: 'frit', canopy: 'canvas', ground: 'pavers', circulation: 'timber', patina: 'weathering' },
+  },
+  adaptation: {
+    label: 'Adaptation · precast and aluminum',
+    note: 'Light precast and aluminum follow the changing envelope. A warm circulation finish marks the public terraces.',
+    zones: { envelope: 'precast', structure: 'aluminum', glazing: 'clear', canopy: 'aluminum', ground: 'concrete', circulation: 'timber', patina: 'bronze' },
+  },
+};
+
+export function defaultMaterialStudy(preset) {
+  const palette = preset === 'arena' ? 'threshold' : preset === 'casino' ? 'encounter' : 'adaptation';
+  return {
+    id: 'base', name: palettes[palette].label.split(' · ')[0], palette,
+    zones: { ...palettes[palette].zones }, weathering: 22, grain: 55,
+  };
+}
+
+export function currentMaterialStudy(iteration) {
+  return iteration.materialStudies?.find(({ id }) => id === iteration.activeMaterial) ?? iteration.materialStudies?.[0];
+}
+
+function meshZone(mesh) {
+  const finish = mesh.userData.finish;
+  if (finish === 'glass') return 'glazing';
+  if (finish === 'patina') return 'patina';
+  if (['water', 'ice', 'green'].includes(finish)) return null;
+  const ancestry = [];
+  for (let item = mesh; item; item = item.parent) ancestry.push(item.name);
+  const names = ancestry.join('/');
+  if (/Canopy|Crown|Roof|membrane/i.test(names) && !/Rib|Windward screen|Anchor frames/i.test(names)) return 'canopy';
+  if (/truss|mullion|fins|Ribs|pier|Support|Assembly|Anchor frames|Windward screen/i.test(names)) return 'structure';
+  if (/Site network|Skybridge|Roof-to-roof|Promenade|Interior link|Arrival platform|Public walk|Ramp/i.test(names)) return 'circulation';
+  if (/Ground connection|Courtyard|Terrace arrive/i.test(names)) return 'ground';
+  return 'envelope';
+}
+
+const patternNumber = { plain: 0, stone: 1, boards: 2, ribs: 3, weave: 4, pavers: 5 };
+
+function surface(finish, zone, study) {
+  const exposed = { envelope: .65, structure: .74, glazing: .23, canopy: .52, ground: .87, circulation: .86, patina: 1.35 };
+  const wear = Math.min(1, study.weathering / 100 * exposed[zone]);
+  const color = new Color(finish.color).lerp(new Color(zone === 'glazing' ? '#b1b4a9' : '#756451'), wear * .23);
+  const material = new MeshStandardMaterial({
+    color, side: 2, metalness: finish.metalness, roughness: Math.min(1, finish.roughness + wear * .13),
+  });
+  const detail = study.grain / 100;
+  const pattern = patternNumber[finish.pattern];
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.studioWear = { value: wear };
+    shader.uniforms.studioDetail = { value: detail };
+    shader.uniforms.studioPattern = { value: pattern };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 studioPoint;')
+      .replace('#include <project_vertex>', 'studioPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#include <project_vertex>');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 studioPoint;
+      uniform float studioWear;
+      uniform float studioDetail;
+      uniform float studioPattern;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 world = studioPoint;
+        vec3 cell = floor(world * 13.0);
+        float grain = fract(sin(dot(cell, vec3(51.7, 13.1, 78.2))) * 43758.5453) - 0.5;
+        float rows = sin(world.y * 16.0 + 0.4 * sin(world.x * 3.0 + world.z * 2.0));
+        float stripes = sin((world.x + world.z) * 13.0);
+        float textureTone = grain;
+        if (studioPattern < 0.5) textureTone = 0.0;
+        else if (studioPattern > 4.5) textureTone = min(sin(world.x * 10.0), sin(world.z * 12.0)) * 0.32 + grain * 0.22;
+        else if (studioPattern > 3.5) textureTone = (rows * stripes) * 0.26;
+        else if (studioPattern > 2.5) textureTone = stripes * 0.32 + grain * 0.24;
+        else if (studioPattern > 1.5) textureTone = rows * 0.39 + grain * 0.19;
+        float patina = sin(world.y * 0.56 + sin(world.x * 0.62) + sin(world.z * 0.83)) * 0.08;
+        diffuseColor.rgb *= 1.0 + textureTone * studioDetail * 0.26 + patina * studioWear;`);
+  };
+  // All finishes use the same shader source. Per-material values are uniforms.
+  material.customProgramCacheKey = () => 'studio-finish';
+  return material;
+}
+
+const assignments = new WeakMap();
+
+export function applyMaterialStudy(model, study) {
+  clearMaterialStudy(model);
+  if (!study) return;
+  const originals = new Map();
+  const materials = new Map();
+  model.traverse((mesh) => {
+    if (!mesh.isMesh || mesh.userData.previewContext) return;
+    const zone = meshZone(mesh);
+    const finish = zone && finishCatalog[study.zones[zone]];
+    if (!finish) return;
+    if (!materials.has(zone)) materials.set(zone, surface(finish, zone, study));
+    originals.set(mesh, mesh.material);
+    mesh.material = materials.get(zone);
+  });
+  assignments.set(model, { originals, materials });
+}
+
+export function clearMaterialStudy(model) {
+  const assignment = assignments.get(model);
+  if (!assignment) return;
+  for (const [mesh, material] of assignment.originals) mesh.material = material;
+  for (const material of assignment.materials.values()) material.dispose();
+  assignments.delete(model);
+}

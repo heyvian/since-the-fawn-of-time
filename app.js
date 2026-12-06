@@ -2,7 +2,11 @@ import { buildModel, customForm, disposeModel, formDetails, grounding, importedD
 import { routeDefaults, sites, towerLinkDefaults } from './connections.js';
 import { climateAt, climateControls, climateDefaults, climateSource, months } from './climate.js';
 import { researchDefaults, researchPrinciples } from './research.js';
-import { renderStudyDrawings } from './study-drawings.js';
+import { openStudyDrawings } from './study-drawings.js';
+import { applyMaterialStudy, currentMaterialStudy, defaultMaterialStudy, finishCatalog } from './materials.js';
+import { renderMaterialControls } from './material-controls.js';
+import { buildDefaults } from './build-study.js';
+import { renderBuildControls, renderBuildReadout, summariseBuildRoute } from './build-controls.js';
 import { drawSitePlan, renderConnectionControls } from './connection-controls.js';
 import { createViewer, initialView } from './viewer.js';
 import { download, to3dm, toObj } from './export.js';
@@ -37,7 +41,10 @@ function buildingSettings(preset, site) {
 }
 
 function makeIteration(preset, name, modelId, site) {
-  return { id: id(), preset, name, modelId, ...buildingSettings(preset, site), view: initialView() };
+  return {
+    id: id(), preset, name, modelId, ...buildingSettings(preset, site), view: initialView(),
+    materialStudies: [defaultMaterialStudy(preset)], activeMaterial: 'base', build: buildDefaults(),
+  };
 }
 
 function makeConcept(preset, name, modelId) {
@@ -55,7 +62,7 @@ function initialState() {
   Object.assign(option.params, { width: 143, depth: 103, height: 40, gesture: 96, fluidity: 96, ground: 48 });
   option.grounding = 'lift';
   concept.iterations.push(option);
-  return { conceptId: concept.id, concepts: [concept], models: [], compare: true, linked: true };
+  return { conceptId: concept.id, concepts: [concept], models: [], compare: true, linked: true, mode: 'design' };
 }
 
 function loadState() {
@@ -79,6 +86,13 @@ function loadState() {
           for (const iteration of iterations) {
             const defaults = buildingSettings(preset, site);
             iteration.site = site;
+            const finish = defaultMaterialStudy(preset);
+            iteration.materialStudies = iteration.materialStudies?.length ? iteration.materialStudies.map((study) => ({
+              ...finish, ...study, zones: { ...finish.zones, ...study.zones },
+            })) : [finish];
+            iteration.activeMaterial ??= iteration.materialStudies[0].id;
+            const build = buildDefaults();
+            iteration.build = { ...build, ...iteration.build, crossings: { ...build.crossings, ...iteration.build?.crossings } };
             iteration.params = { ...defaults.params, ...iteration.params };
             iteration.climate = { ...defaults.climate, ...iteration.climate };
             iteration.research = { ...defaults.research, ...iteration.research };
@@ -86,12 +100,23 @@ function loadState() {
             for (const field of ['routes', 'connections']) {
               if (!defaults[field]) continue;
               iteration[field] = Object.fromEntries(Object.entries(defaults[field])
-                .map(([key, settings]) => [key, { ...settings, ...iteration[field]?.[key] }]));
+                .map(([key, settings]) => {
+                  const old = iteration[field]?.[key];
+                  const current = { ...settings, ...old };
+                  if (field === 'routes') {
+                    if (current.mode === 'off') current.mode = settings.mode;
+                    if (old?.gradeBias === undefined && Number.isFinite(old?.elevation)) {
+                      current.gradeBias = cap(old.elevation - settings.elevation, -8, 8);
+                    }
+                  }
+                  return [key, current];
+                }));
             }
           }
           return migrated;
         });
       });
+      saved.mode ??= 'design';
       return saved;
     }
   } catch {
@@ -177,7 +202,8 @@ function renderStartingForm() {
 function updateSlider(input, output, suffix) {
   const percent = ((input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min))) * 100;
   input.style.setProperty('--progress', `${percent}%`);
-  output.textContent = `${input.value}${suffix === 'm' ? ' ' : ''}${suffix}`;
+  output.textContent = suffix === 'dm' ? `${(input.valueAsNumber / 10).toFixed(1)} m`
+    : `${input.value}${suffix === 'm' || suffix === 'cm' ? ' ' : ''}${suffix}`;
 }
 
 function sliderRow(prefix, [key, label, min, max, suffix], values, changed) {
@@ -208,7 +234,7 @@ function showSettingsTab(tab, focus = false) {
     const current = button.id === `tab-${next}`;
     button.setAttribute('aria-selected', String(current));
     button.tabIndex = current ? 0 : -1;
-    document.getElementById(button.getAttribute('aria-controls')).hidden = !current;
+    document.getElementById(button.getAttribute('aria-controls')).hidden = state.mode !== 'design' || !current;
     if (current && focus) button.focus();
   }
 }
@@ -231,7 +257,26 @@ function renderClimate(iteration, changed) {
   }
   month.onchange = () => { values.month = Number(month.value); refresh(); changed(true); };
   shadow.onchange = () => { values.shadows = shadow.checked; changed(true); };
-  for (const spec of climateControls) host.append(sliderRow('climate', spec, values, () => { refresh(); changed(false); }));
+  for (const spec of climateControls) {
+    const row = sliderRow('climate', spec, values, () => {
+      if (spec[0] === 'hour' || spec[0] === 'north') {
+        values.shadows = true;
+        shadow.checked = true;
+      }
+      const porosity = host.querySelector('#climate-porosity');
+      if (porosity) porosity.disabled = values.wind === 0;
+      refresh();
+      changed(false);
+    });
+    if (spec[0] === 'porosity') row.querySelector('input').disabled = values.wind === 0;
+    if (spec[0] === 'sunRoute' || spec[0] === 'windRoute') {
+      const ends = document.createElement('div');
+      ends.className = 'slider-ends';
+      ends.innerHTML = spec[0] === 'sunRoute' ? '<span>Seek shade</span><span>Seek sun</span>' : '<span>Windward</span><span>Seek shelter</span>';
+      row.append(ends);
+    }
+    host.append(row);
+  }
   const source = document.createElement('a');
   source.href = climateSource;
   source.target = '_blank';
@@ -277,6 +322,103 @@ function renderParameters() {
   renderResearch(iteration, changed);
   showSettingsTab(settingsTab);
   drawSitePlan(cards.get(iteration.id)?.model?.userData.sitePlan);
+  renderFitStudy(cards.get(iteration.id)?.model);
+  renderModeSettings();
+}
+
+function renderFitStudy(model) {
+  const host = $('#fit-study');
+  const routes = $('#site-measurements');
+  host.replaceChildren();
+  routes.replaceChildren();
+  if (!model) {
+    host.hidden = true;
+    return;
+  }
+  const data = model.userData;
+  host.hidden = !data.parcelFit?.parcel;
+  if (!host.hidden) {
+    const fit = data.parcelFit;
+    const line = document.createElement('strong');
+    line.textContent = `Registered parcel ${fit.parcel.map(Math.round).join(' × ')} m`;
+    const context = document.createElement('p');
+    context.textContent = `Fitted envelope ${Math.round(fit.width)} × ${Math.round(fit.depth)} m${fit.limiting ? ` · Limited by the ${fit.setback} m study setback` : ''}`;
+    host.append(line, context);
+    if (data.towerFit) {
+      const report = data.towerFit;
+      const tower = document.createElement('p');
+      const fitted = report.spans.filter(({ type }) => type === 'sky').length;
+      tower.textContent = `${report.floors.join(' / ')} tower levels · ${report.pitch.toFixed(1)} m floor-to-floor · ${fitted}/${report.requested} requested skybridges fit`;
+      host.append(tower);
+      for (const span of report.spans) {
+        const details = document.createElement('p');
+        details.textContent = `${span.type === 'roof' ? 'Roof transfer' : `Level ${span.floor}`} · ${span.openSpan.toFixed(1)} m between bearings · ${span.width.toFixed(1)} m deck`;
+        host.append(details);
+      }
+    }
+    if (data.arenaFit) {
+      const arena = document.createElement('p');
+      arena.textContent = `${data.arenaFit.rows} of ${data.arenaFit.requested} rows fit · ${data.arenaFit.seats.toLocaleString()} estimated seats`;
+      host.append(arena);
+    }
+    if (data.casinoFit) {
+      const venue = document.createElement('p');
+      venue.textContent = `Cultural centre / casino levels ${data.casinoFit.levels.join(' / ')} · ${data.casinoFit.spans.length} shared-level links`;
+      host.append(venue);
+    }
+  }
+  for (const result of data.buildMeasurements) {
+    const details = document.createElement('p');
+    const title = document.createElement('strong');
+    title.textContent = `${result.tier[0].toUpperCase()}${result.tier.slice(1)} · Tie-in ${result.sourceElevation.toFixed(1)} m${result.exitElevation === undefined ? '' : ` → ${result.exitElevation.toFixed(1)} m`}`;
+    details.append(title, summariseBuildRoute(result));
+    routes.append(details);
+  }
+}
+
+function renderModeSettings() {
+  const iteration = active();
+  const design = state.mode === 'design';
+  $('.settings-tabs').hidden = !design;
+  for (const panel of document.querySelectorAll('[role="tabpanel"]')) {
+    panel.hidden = !design || panel.id !== `settings-${settingsTab}`;
+  }
+  $('#sidebar-heading').textContent = { design: 'Building setup', materials: 'Material study', build: 'Build study' }[state.mode];
+  $('#materials-inspector').hidden = state.mode !== 'materials';
+  $('#build-inspector').hidden = state.mode !== 'build';
+  for (const button of document.querySelectorAll('[data-workspace-mode]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.workspaceMode === state.mode));
+  }
+  if (state.mode === 'materials') {
+    function update(rebuildControls = true) {
+      if (rebuildControls) renderMaterialControls($('#materials-inspector'), iteration, sliderRow, update, id);
+      queue(iteration, false, true);
+      scheduleSave();
+    }
+    renderMaterialControls($('#materials-inspector'), iteration, sliderRow, update, id);
+  }
+  if (state.mode === 'build') {
+    renderBuildControls($('#build-inspector'), iteration, sliderRow, () => {
+      queue(iteration, true);
+      scheduleSave();
+    });
+    renderBuildReadout(cards.get(iteration.id)?.model?.userData.buildMeasurements);
+  }
+}
+
+function paintMaterials(card) {
+  if (!card.model) return;
+  const finish = state.mode === 'design' ? undefined : currentMaterialStudy(card.iteration);
+  applyMaterialStudy(card.model, finish);
+  const group = card.element.querySelector('.finish-caption');
+  group.hidden = !finish;
+  if (finish) {
+    group.querySelector('.finish-study-name').textContent = finish.name;
+    for (const [index, swatch] of [...group.querySelectorAll('.finish-chip')].entries()) {
+      const option = Object.values(finish.zones)[index];
+      swatch.style.backgroundColor = finishCatalog[option].color;
+    }
+  }
 }
 
 function renderSketches() {
@@ -364,8 +506,17 @@ function refreshModel(card) {
   const imported = loadedModels.get(iteration.modelId);
   const missing = iteration.preset === 'imported' && !imported;
   if (missing) loadImportedModel(iteration.modelId);
-  if (!missing) card.model = buildModel(iteration, imported);
-  if (iteration === active()) drawSitePlan(card.model?.userData.sitePlan);
+  if (!missing) card.model = buildModel(iteration, imported, state.mode === 'build' ? iteration.build : undefined);
+  if (card.model) {
+    card.model.getObjectByName('Surrounding site').visible = iteration.siteContext !== false;
+    paintMaterials(card);
+  }
+  card.element.querySelector('.drawings-button').disabled = !card.model;
+  if (iteration === active() && state.mode === 'build') renderBuildReadout(card.model?.userData.buildMeasurements);
+  if (iteration === active()) {
+    drawSitePlan(card.model?.userData.sitePlan);
+    renderFitStudy(card.model);
+  }
   const size = card.model?.userData.size;
   card.element.querySelector('.dimensions').textContent = size ? `${Math.round(size.x)} × ${Math.round(size.z)} × ${Math.round(size.y)} m` : '—';
   for (const button of card.element.querySelectorAll('[data-export]')) button.disabled = !card.model;
@@ -376,10 +527,11 @@ function refreshModel(card) {
   if (missing) viewer?.clear(card.canvas);
 }
 
-function queue(iteration, geometry = false) {
+function queue(iteration, geometry = false, appearance = false) {
   const card = cards.get(iteration.id);
   if (!card) return;
   card.dirty ||= geometry;
+  card.appearanceDirty ||= appearance;
   drawQueue.add(card);
   if (frame) return;
   frame = requestAnimationFrame(() => {
@@ -389,9 +541,17 @@ function queue(iteration, geometry = false) {
       if (entry.dirty) {
         refreshModel(entry);
         entry.dirty = false;
-      }
-      viewer?.draw(entry.canvas, entry.model, entry.iteration.view);
-      renderStudyDrawings(entry, viewer, concept().iterations[0]);
+      } else if (entry.appearanceDirty) paintMaterials(entry);
+      entry.appearanceDirty = false;
+      const projection = viewer?.draw(entry.canvas, entry.model, entry.iteration.view);
+      const scale = entry.element.querySelector('.viewport-scale');
+      if (projection) {
+        const pixels = entry.canvas.clientWidth / entry.canvas.width / projection.unitsPerPixel;
+        const size = [2, 5, 10, 20, 50, 100].find((length) => length * pixels > 32) ?? 100;
+        scale.style.width = `${size * pixels}px`;
+        scale.textContent = `${size} m`;
+        scale.hidden = false;
+      } else scale.hidden = true;
     }
     drawQueue.clear();
   });
@@ -486,29 +646,30 @@ function makeCard(iteration) {
       <canvas tabindex="0" role="img" aria-label="Interactive 3D view of iteration ${letter(iteration)}. Use arrow keys to orbit and plus or minus to zoom."></canvas>
       <span class="view-label">${icon('cube')} 3D MODEL</span>
       <span class="fallback" hidden></span>
+      <span class="viewport-scale" hidden></span>
+      <button type="button" class="icon-button context-button" aria-label="Site context" title="Toggle site context" aria-pressed="${iteration.siteContext !== false}">${icon('layers')}</button>
       <button type="button" class="icon-button fit-button" aria-label="Reset camera" title="Reset camera">${icon('fit')}</button>
     </div>
     <footer class="iteration-footer">
       <span class="type-pill"><span data-icon></span><span class="type-name"></span></span>
       <span class="dimensions"></span>
     </footer>
-    <details class="study-drawings">
-      <summary>Annotated drawings</summary>
-      <div class="drawing-views">
-        <figure><figcaption>Site plan</figcaption><canvas class="drawing-plan" width="480" height="294" role="img" aria-label="Diagram of the three site approaches"></canvas></figure>
-        <figure><figcaption>South elevation</figcaption><canvas class="drawing-elevation" role="img" aria-label="Orthographic south elevation"></canvas></figure>
-      </div>
-      <dl class="drawing-notes"></dl>
-    </details>`;
+    <div class="iteration-tools">
+      <button class="text-button drawings-button" type="button" aria-haspopup="dialog">Annotated drawings</button>
+      <span class="finish-caption" hidden><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-chip"></span><span class="finish-study-name"></span></span>
+    </div>`;
   const canvas = element.querySelector('canvas');
   const card = { element, canvas, iteration };
-  const drawings = element.querySelector('.study-drawings');
-  drawings.open = iteration.drawingsOpen === true;
-  drawings.addEventListener('toggle', () => {
-    iteration.drawingsOpen = drawings.open;
-    if (drawings.open) queue(iteration);
-    scheduleSave();
-  });
+  element.querySelector('.drawings-button').onclick = () => openStudyDrawings(card, viewer, concept().iterations[0], concept().name, state.mode);
+  const context = element.querySelector('.context-button');
+  context.onclick = () => {
+    iteration.siteContext = iteration.siteContext === false;
+    context.setAttribute('aria-pressed', String(iteration.siteContext));
+    const surround = card.model?.getObjectByName('Surrounding site');
+    if (surround) surround.visible = iteration.siteContext;
+    queue(iteration);
+    save();
+  };
   element.querySelector('.iteration-letter').onclick = () => selectIteration(iteration);
   element.querySelector('.fit-button').onclick = () => setView(iteration, initialView());
   const field = element.querySelector('.iteration-name');
@@ -551,7 +712,8 @@ async function exportIteration(card, button) {
   const format = button.dataset.export;
   const name = `${concept().name} - ${card.iteration.name}`;
   // Keep a separate model available if the user edits or switches studies while Rhino loads.
-  const model = buildModel(card.iteration, loadedModels.get(card.iteration.modelId));
+  const model = buildModel(card.iteration, loadedModels.get(card.iteration.modelId), state.mode === 'build' ? card.iteration.build : undefined);
+  if (state.mode !== 'design') applyMaterialStudy(model, currentMaterialStudy(card.iteration));
   model.name = name;
   button.disabled = true;
   button.closest('details').open = false;
@@ -583,7 +745,7 @@ function renderCards() {
   }
   cards.clear();
   const host = $('#iterations');
-  host.classList.toggle('is-single', !state.compare);
+  host.classList.toggle('is-single', !state.compare || concept().iterations.length === 1);
   host.replaceChildren();
   const shown = state.compare ? concept().iterations : [active()];
   for (const iteration of shown) {
@@ -606,6 +768,7 @@ function renderStudy() {
   const count = concept().iterations.length;
   $('#study-count').textContent = `${count} ${count === 1 ? 'iteration' : 'iterations'}`;
   $('#add-iteration').disabled = count >= maxIterations;
+  $('#add-iteration').lastChild.textContent = state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
   $('#add-iteration').title = count >= maxIterations ? `Each building supports up to ${maxIterations} iterations` : 'Generate a variation of the active iteration';
   $('#compare-mode').setAttribute('aria-pressed', String(state.compare));
   $('#single-mode').setAttribute('aria-pressed', String(!state.compare));
@@ -628,8 +791,9 @@ function addIteration(source, generate) {
     params: { ...source.params }, view: { ...source.view },
     routes: structuredClone(source.routes), connections: structuredClone(source.connections),
     courtyard: structuredClone(source.courtyard), climate: { ...source.climate }, research: { ...source.research },
+    materialStudies: structuredClone(source.materialStudies), build: structuredClone(source.build),
   };
-  if (generate) {
+  if (generate && state.mode === 'design') {
     for (const [key, , min, max] of specs(iteration)) {
       const range = max - min;
       const delta = Math.ceil(range * (.06 + Math.random() * .12)) * (Math.random() > .5 ? 1 : -1);
@@ -736,6 +900,16 @@ renderConcepts();
 renderStudy();
 save();
 
+$('.workspace-mode').addEventListener('click', (event) => {
+  const choice = event.target.closest('[data-workspace-mode]');
+  if (!choice || state.mode === choice.dataset.workspaceMode) return;
+  const rebuild = state.mode === 'build' || choice.dataset.workspaceMode === 'build';
+  state.mode = choice.dataset.workspaceMode;
+  renderModeSettings();
+  $('#add-iteration').lastChild.textContent = state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
+  for (const card of cards.values()) queue(card.iteration, rebuild, true);
+  save();
+});
 $('.settings-tabs').addEventListener('click', (event) => {
   const tab = event.target.closest('[role="tab"]');
   if (tab) showSettingsTab(tab.id.slice(4));
@@ -759,7 +933,7 @@ $('#link-views').onclick = () => {
   save();
 };
 $('#single-select').onchange = (event) => selectIteration(concept().iterations.find(({ id }) => id === event.target.value));
-$('#add-iteration').onclick = () => addIteration(active(), true);
+$('#add-iteration').onclick = () => addIteration(active(), state.mode === 'design');
 $('#reset-parameters').onclick = () => {
   const iteration = active();
   Object.assign(iteration, buildingSettings(iteration.preset, iteration.site));
