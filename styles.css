@@ -299,3 +299,11 @@ dialog.drawing-dialog { position: fixed; inset: 0; width: 100%; height: 100%; ma
 .form-brief a { color: var(--accent); text-decoration-thickness: .08em; text-underline-offset: .15em; }
 .critique-heading { margin-top: 14px; color: var(--accent); letter-spacing: 0; font-size: 12px; }
 #site-placement { margin: 12px 0; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
+
+.workspace-mode { flex-wrap: wrap; }
+#floor-inspector { display: block; }
+.floor-readout canvas { display: block; width: 100%; aspect-ratio: 60 / 41; border: 1px solid var(--line); border-radius: 6px; }
+.floor-readout ul { padding-left: 18px; font-size: 11px; overflow-wrap: anywhere; }
+.floor-settings { border-top: 1px solid var(--line); margin-top: 11px; }
+.floor-settings > .button { margin-top: 7px; }
+.floor-settings input, .floor-settings select, .floor-readout select { min-width: 0; width: 100%; }

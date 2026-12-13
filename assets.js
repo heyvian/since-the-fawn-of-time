@@ -1,5 +1,6 @@
 let database;
 export const maxReferenceBytes = 25 * 1024 * 1024;
+export const referenceLimit = (extension) => extension === 'obj' ? 80 * 1024 * 1024 : maxReferenceBytes;
 
 function openDatabase() {
   if (!database) {
@@ -8,6 +9,7 @@ function openDatabase() {
       request.onupgradeneeded = () => request.result.createObjectStore('files');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Reference storage is blocked by another tab.'));
     }).catch((error) => {
       database = undefined;
       throw error;

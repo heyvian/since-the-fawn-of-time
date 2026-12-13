@@ -12,27 +12,65 @@ import { area, clamp, group, horizontalDistance, lateral, point } from './geomet
 import { createSite, fitForm, layoutNetwork, renderContext, renderGround, renderNetwork } from './site.js';
 import { hull, makeLanding, routeMetrics } from './routes.js';
 import { fitTowerCourtyard } from './tower-public.js';
+import { metresPerUnit } from '../floor-study.js';
+import { layerRole } from './floor-sections.js';
 
-function importedPlan(model, p, ctx) {
+function orientImport(model, p, settings) {
   const form = new Group();
   const geometry = model.clone(true);
-  geometry.scale.set(p.width / 100, p.height / 100, p.depth / 100);
+  const units = metresPerUnit[settings?.sourceUnits] ?? 1;
+  const up = settings?.sourceUp === 'y' || settings?.sourceUp === 'z' ? settings.sourceUp : model.userData.sourceUp;
+  if (up === 'z') geometry.rotation.x = -Math.PI / 2;
   form.add(geometry);
-  form.rotation.y = (p.gesture * Math.PI / 180) - ctx.a;
-  const min = new Box3().setFromObject(form).min;
-  form.position.y = ctx.grade - min.y;
+  form.scale.set(p.width * units / 100, p.height * units / 100, p.depth * units / 100);
+  form.rotation.y = p.gesture * Math.PI / 180 - (settings?.rotation ?? 0) * Math.PI / 180;
   const box = new Box3().setFromObject(form);
-  const minX = box.min.x, maxX = box.max.x, minZ = box.min.z, maxZ = box.max.z;
-  const y = ctx.grade + .35;
-  const ring = [
-    point(minX, y, minZ), point((minX + maxX) / 2, y, minZ), point(maxX, y, minZ),
-    point(maxX, y, (minZ + maxZ) / 2), point(maxX, y, maxZ), point((minX + maxX) / 2, y, maxZ),
-    point(minX, y, maxZ), point(minX, y, (minZ + maxZ) / 2),
-  ];
-  const targets = Object.fromEntries(Object.keys(ctx.ports).map((key) => [key, {
-    candidates: [1, 3, 5, 7].map((i) => makeLanding(ring, i, y, 4.2, 'imported')),
-  }]));
-  return { form, targets, court: null, obstacles: [{ key: 'imported', from: ctx.grade, to: box.max.y, polygon: hull(ring) }] };
+  const center = box.getCenter(new Vector3());
+  form.position.set(-center.x, -box.min.y, -center.z);
+  form.name = 'Imported form';
+  return { form, size: box.getSize(new Vector3()) };
+}
+
+function importedPlan({ form }, ctx) {
+  form.position.y += ctx.grade;
+  const total = new Box3().setFromObject(form);
+  const boxes = [];
+  form.traverse((part) => {
+    if (!part.isMesh || layerRole(part.userData.sourceLabels ?? []) === 'context') return;
+    const box = new Box3().setFromObject(part);
+    const size = box.getSize(new Vector3());
+    if (box.min.y > ctx.grade + 2 || Math.min(size.x, size.z) < 2 || size.y < 2.3) return;
+    for (let i = boxes.length - 1; i >= 0; i -= 1) {
+      if (box.clone().expandByScalar(.14).intersectsBox(boxes[i])) box.union(boxes.splice(i, 1)[0]);
+    }
+    boxes.push(box);
+  });
+  if (!boxes.length) boxes.push(total);
+  const bodies = boxes.map(({ min, max }, i) => {
+    const y = ctx.grade + .35;
+    const ring = [
+      point(min.x, y, min.z), point((min.x + max.x) / 2, y, min.z), point(max.x, y, min.z),
+      point(max.x, y, (min.z + max.z) / 2), point(max.x, y, max.z), point((min.x + max.x) / 2, y, max.z),
+      point(min.x, y, max.z), point(min.x, y, (min.z + max.z) / 2),
+    ];
+    const owner = `imported wing ${i + 1}`;
+    return { candidates: [1, 3, 5, 7].map((at) => makeLanding(ring, at, y, 4.2, owner)),
+      obstacle: { key: owner, from: ctx.grade, to: max.y, polygon: hull(ring) } };
+  });
+  const candidates = bodies.flatMap((body) => body.candidates);
+  return { form, targets: Object.fromEntries(Object.keys(ctx.ports).map((key) => [key, { candidates }])),
+    court: null, obstacles: bodies.map(({ obstacle }) => obstacle) };
+}
+
+function nativeFloorSource(type, plan, ctx) {
+  const bodies = plan.pair ?? (plan.body ? [plan.body] : []);
+  const links = type === 'tower' ? plan.bridges.map(({ gallery }) => gallery)
+    : type === 'casino' ? [plan.gallery, plan.roofLink].filter(Boolean) : [];
+  if (type === 'arena') {
+    const g = ctx.grade, top = g + Math.max(4, plan.rows * .4 + 2.4);
+    bodies.push({ rings: [plan.ring(.8, g), plan.ring(.93, top)], atrium: .62, atriumFrom: g + .20 });
+  }
+  return { bodies, links, podium: plan.podium, pitch: bodies[0]?.pitch ?? 3.6 };
 }
 
 function measureClearances(form, routes) {
@@ -78,7 +116,9 @@ export function generate(iteration, imported, detailing) {
     recess: clamp((values.recess ?? 50) + (research.threshold - 40) * .26, 0, 100),
   };
   const request = { ...iteration, research, courtyard: { use: 'seasonal', area: 68, ...iteration.courtyard } };
-  const site = createSite(type, request, params);
+  const oriented = type === 'imported' ? orientImport(imported, params, request.form) : undefined;
+  const site = createSite(type, request, oriented ? { ...params, width: Math.max(14, oriented.size.x),
+    depth: Math.max(14, oriented.size.z) } : params);
   const grade = site.grade + ({ lift: .58, cut: -.17, through: .12, landform: .20 }[iteration.grounding] ?? 0);
   const detail = detailing ? { ...buildDefaults(), ...detailing, crossings: { ...buildDefaults().crossings, ...detailing.crossings } } : null;
   const environment = environmentFor(iteration.climate, site.a, params);
@@ -103,8 +143,7 @@ export function generate(iteration, imported, detailing) {
   let plan;
   let fit;
   if (type === 'imported') {
-    plan = importedPlan(imported, params, ctx);
-    plan.form.name = 'Imported form';
+    plan = importedPlan(oriented, ctx);
     form.add(plan.form);
   } else {
     const requestedLean = type === 'tower' ? params.towerLean : 0;
@@ -130,6 +169,7 @@ export function generate(iteration, imported, detailing) {
   root.userData.environmentFit = renderEnvironment(root, solarPanels, routes, ctx);
   root.userData.solarLight = request.climate?.shadows ? environment.climate.sun : null;
   root.userData.size = new Box3().setFromObject(form).getSize(new Vector3());
+  if (type !== 'imported') root.userData.floorSource = nativeFloorSource(type, plan, ctx);
   root.userData.parcelFit = fit;
   root.userData.towerFit = plan.pair && type === 'tower' ? {
     pitch: plan.pitch, podiumLevels: plan.terraceIndex, floors: plan.pair.map((body) => body.rings.length - 1),

@@ -28,7 +28,7 @@
       <div class="header-actions">
         <span class="save-status"><span></span><span id="save-status">Saved on this device</span></span>
         <button class="button button-outline" id="open-workspace" type="button" aria-haspopup="dialog"><span data-icon="layers"></span> Workspace file</button>
-        <button class="button button-outline" id="open-import" type="button" aria-label="Import reference" title="Import reference"><span data-icon="upload"></span><span class="import-label">Import reference</span></button>
+        <button class="button button-outline" id="open-import" type="button" aria-label="Import sketch or model" title="Import sketch or model"><span data-icon="upload"></span><span class="import-label">Import</span></button>
       </div>
     </header>
 
@@ -42,6 +42,8 @@
         <div class="view-toggle workspace-mode" role="group" aria-label="Workspace mode">
           <button type="button" data-workspace-mode="design" aria-pressed="true">Design</button>
           <button type="button" data-workspace-mode="materials" aria-pressed="false">Materials</button>
+          <button type="button" data-workspace-mode="floors" aria-pressed="false">Floor plates</button>
+          <button type="button" data-workspace-mode="programme" aria-pressed="false">Programme</button>
           <button type="button" data-workspace-mode="build" aria-pressed="false">Build</button>
         </div>
         <div class="view-toggle" role="group" aria-label="Workspace layout">
@@ -132,6 +134,7 @@
           </div>
           <div class="sidebar-body" id="materials-inspector" hidden></div>
           <div class="sidebar-body" id="build-inspector" hidden></div>
+          <div class="sidebar-body" id="floor-inspector" hidden></div>
         </aside>
 
         <section class="study" aria-labelledby="study-title">
@@ -212,14 +215,14 @@
     </dialog>
     <dialog id="import-dialog" aria-labelledby="import-title">
       <div class="dialog-header">
-        <h2 id="import-title">Import reference</h2>
+        <h2 id="import-title">Import sketch or model</h2>
         <button class="icon-button" type="button" data-close="import-dialog" aria-label="Close"><span data-icon="x"></span></button>
       </div>
-      <p>Attach a sketch to this building or import a model for New building → Other.</p>
+      <p>A sketch attaches to this building. A 3D model opens as a new building.</p>
       <label class="dropzone" id="dropzone">
         <span class="drop-icon" data-icon="upload"></span>
         <strong>Choose a file or drop it here</strong>
-        <span>PNG, JPG, WebP, GIF, GLB, OBJ or STL · Up to 25 MB</span>
+        <span>OBJ up to 80 MB · GLB, STL and images up to 25 MB</span>
         <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.glb,.obj,.stl">
       </label>
       <div class="reference-source">

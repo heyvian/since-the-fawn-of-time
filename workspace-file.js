@@ -1,4 +1,5 @@
-import { maxReferenceBytes } from './assets.js';
+import { referenceLimit } from './assets.js';
+import { coreLayouts, floorDefaults, floorLayouts, programmeTypes, sourceAxes, sourceUnits } from './floor-study.js';
 import { buildDefaults, crossingTypes, structuralSystems } from './build-study.js';
 import { climateDefaults, months } from './climate.js';
 import { beadsFor, bridgeLayouts, bridgePlans, courtyardPrograms, crownForms, entranceForms, facadeFields, glazingStyles, linkForms, networkPalettes, panelSizeLimits, panelSizesFor, printCourses, printScopes,
@@ -32,6 +33,7 @@ export function buildingSettings(preset, site) {
     climate: { ...climateDefaults },
     research: { ...researchDefaults },
     form: { rotation: 0, boundary: 'fit', palette: 'maya', glazing: 'opaque' },
+    floorStudy: floorDefaults(),
   };
 }
 
@@ -84,6 +86,16 @@ function iterationIsValid(iteration, building, defaults, models) {
     || !Number.isInteger(climate.month) || !number(climate.month, 0, months.length - 1)
     || !['fit', 'overhang'].includes(nextForm.boundary) || !choice(nextForm.palette, networkPalettes) || !choice(nextForm.glazing, massingGlazing)
     || !choice(build.system, structuralSystems) || !number(build.span, 1, 60)) return false;
+  const study = { ...floorDefaults(), ...iteration.floorStudy };
+  if (iteration.floorStudy !== undefined && !object(iteration.floorStudy)) return false;
+  if (!(study.height === 0 || number(study.height, 2, 12)) || !number(study.datum, -8, 8)
+    || !number(study.setback, 0, 4) || !number(study.density, 0, 100)
+    || !Number.isInteger(study.variant) || !number(study.variant, 1, 1000)
+    || !Number.isInteger(study.level) || !number(study.level, 0, 119)
+    || !choice(study.layout, floorLayouts) || !choice(study.cores, coreLayouts) || !choice(study.programme, programmeTypes)
+    || !['stack', 'level'].includes(study.display) || !['ghost', 'hidden'].includes(study.shell)
+    || (nextForm.sourceUp !== undefined && !choice(nextForm.sourceUp, sourceAxes))
+    || (nextForm.sourceUnits !== undefined && !choice(nextForm.sourceUnits, sourceUnits))) return false;
   if (building.preset !== 'imported' && (!choice(params.language, languages)
     || !choice(newParams.shellProfile, shellProfiles) || !number(newParams.shellRise, 0, 100) || !number(newParams.shellGauge, 12, 64)
     || !['sheltered', 'vented', 'neutral'].includes(params.sanctuary))) return false;
@@ -137,7 +149,7 @@ function iterationIsValid(iteration, building, defaults, models) {
 
 function inspect(workspace) {
   check(object(workspace) && Array.isArray(workspace.concepts) && workspace.concepts.length
-    && ['design', 'materials', 'build'].includes(workspace.mode)
+    && ['design', 'materials', 'build', 'floors', 'programme'].includes(workspace.mode)
     && typeof workspace.compare === 'boolean' && typeof workspace.linked === 'boolean',
   'The file does not contain a valid Fawn of Time workspace.');
   const references = new Map();
@@ -166,9 +178,9 @@ export async function makeWorkspaceFile(state, getFile) {
   const references = inspect(workspace);
   const files = [];
   const assets = [];
-  for (const [id, { name }] of references) {
+  for (const [id, { name, extension }] of references) {
     const file = await getFile(id);
-    check(file && number(file.size, 1, maxReferenceBytes), `The reference “${name}” is unavailable on this device.`);
+    check(file && number(file.size, 1, referenceLimit(extension)), `The reference “${name}” is unavailable on this device.`);
     assets.push({ id, size: file.size });
     files.push(file);
   }
@@ -201,7 +213,7 @@ export async function readWorkspaceFile(file) {
   const files = new Map();
   for (const asset of assets) {
     const record = object(asset) && references.get(asset.id);
-    check(record && !files.has(asset.id) && Number.isInteger(asset.size) && number(asset.size, 1, maxReferenceBytes)
+    check(record && !files.has(asset.id) && Number.isInteger(asset.size) && number(asset.size, 1, referenceLimit(record.extension))
       && offset + asset.size <= file.size, 'The workspace has an incomplete or invalid attachment.');
     const end = offset + asset.size;
     files.set(asset.id, file.slice(offset, end, fileTypes[record.extension]));

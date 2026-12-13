@@ -13,8 +13,11 @@ import { renderBuildControls, renderBuildReadout, summariseBuildRoute } from './
 import { drawSitePlan, renderConnectionControls } from './connection-controls.js';
 import { createViewer, initialView } from './viewer.js';
 import { download, to3dm, toObj } from './export.js';
-import { getFile, maxReferenceBytes, removeFile, removeFiles, saveFile, saveFiles } from './assets.js';
+import { getFile, referenceLimit, removeFile, removeFiles, saveFile, saveFiles } from './assets.js';
 import { icon, insertIcons } from './icons.js';
+import { coreLayouts, floorDefaults, floorLayouts, sourceAxes, sourceUnits } from './floor-study.js';
+import { showFloorStudy } from './design/floor-plates.js';
+import { renderFloorControls } from './floor-controls.js';
 import { buildingSettings, copyWorkspace, makeWorkspaceFile, maxIterations, readWorkspaceFile } from './workspace-file.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -86,6 +89,7 @@ function loadState() {
             iteration.climate = { ...defaults.climate, ...iteration.climate };
             iteration.research = { ...defaults.research, ...iteration.research };
             iteration.form = { ...defaults.form, ...iteration.form };
+            iteration.floorStudy = { ...defaults.floorStudy, ...iteration.floorStudy };
             if (preset === 'tower') iteration.courtyard = { ...defaults.courtyard, ...iteration.courtyard };
             for (const field of ['routes', 'connections']) {
               if (!defaults[field]) continue;
@@ -123,7 +127,10 @@ const letter = (iteration) => String.fromCharCode(65 + concept().iterations.inde
 const cards = new Map();
 const loadedModels = new Map();
 const pendingModels = new Map();
-const invalidModels = new Set();
+const invalidModels = new Map();
+const sessionModels = new Map();
+const readReference = (id) => sessionModels.get(id) ?? getFile(id);
+const floorMode = (mode = state.mode) => mode === 'floors' || mode === 'programme';
 const drawQueue = new Set();
 let frame = 0;
 let saveTimer;
@@ -134,8 +141,11 @@ let settingsTab = 'form';
 function save() {
   clearTimeout(saveTimer);
   try {
-    localStorage.setItem(workspaceKey, JSON.stringify(state));
-    $('#save-status').textContent = 'Saved on this device';
+    const concepts = state.concepts.filter(({ modelId }) => !sessionModels.has(modelId));
+    const models = state.models.filter(({ id }) => !sessionModels.has(id));
+    const conceptId = concepts.some(({ id }) => id === state.conceptId) ? state.conceptId : concepts[0]?.id;
+    localStorage.setItem(workspaceKey, JSON.stringify({ ...state, models, concepts, conceptId }));
+    $('#save-status').textContent = sessionModels.has(concept().modelId) ? 'Model available in this session' : 'Saved on this device';
   } catch {
     $('#save-status').textContent = 'Browser storage unavailable';
   }
@@ -357,7 +367,14 @@ function inspectorSection(host, title, controls, open = false) {
 function renderFormBrief(iteration, changed) {
   const host = $('#form-brief');
   host.replaceChildren();
-  if (iteration.preset === 'imported') return;
+  if (iteration.preset === 'imported') {
+    host.append(selectField('obj-axis', 'Source up axis', sourceAxes, iteration.form.sourceUp ?? 'auto', (value) => {
+      iteration.form.sourceUp = value; changed(true);
+    }), selectField('obj-units', 'Source units', sourceUnits, iteration.form.sourceUnits ?? 'm', (value) => {
+      iteration.form.sourceUnits = value; changed(true);
+    }));
+    return;
+  }
   const p = iteration.params;
   const brief = critique[iteration.preset];
   const sources = document.createElement('p');
@@ -532,9 +549,13 @@ function renderModeSettings() {
   for (const panel of document.querySelectorAll('[role="tabpanel"]')) {
     panel.hidden = !design || panel.id !== `settings-${settingsTab}`;
   }
-  $('#sidebar-heading').textContent = { design: 'Building setup', materials: 'Material study', build: 'Build study' }[state.mode];
+  $('#sidebar-heading').textContent = { design: 'Building setup', materials: 'Material study', build: 'Build study',
+    floors: 'Floor plates', programme: 'Programme' }[state.mode];
   $('#materials-inspector').hidden = state.mode !== 'materials';
   $('#build-inspector').hidden = state.mode !== 'build';
+  $('#floor-inspector').hidden = !floorMode();
+  $('#study-title').textContent = floorMode() ? (state.mode === 'programme' ? 'Programme options' : 'Floor plate options') : 'Design iterations';
+  if (floorMode()) refreshFloorControls(iteration, cards.get(iteration.id)?.model);
   for (const button of document.querySelectorAll('[data-workspace-mode]')) {
     button.setAttribute('aria-pressed', String(button.dataset.workspaceMode === state.mode));
   }
@@ -555,8 +576,31 @@ function renderModeSettings() {
   }
 }
 
+function refreshFloorControls(iteration, model) {
+  const settings = iteration.floorStudy ??= floorDefaults();
+  const host = $('#floor-inspector');
+  const focused = host.contains(document.activeElement) ? document.activeElement.id : '';
+  renderFloorControls(host, settings, state.mode, model?.userData.floorReport, (key, value) => {
+    settings[key] = value;
+    if (model) {
+      showFloorStudy(model, iteration, state.mode);
+      queue(iteration);
+    }
+    refreshFloorControls(iteration, model);
+    scheduleSave();
+  });
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+function makeCardModel(iteration, mode, exportOnly = false) {
+  const model = buildModel(iteration, loadedModels.get(iteration.modelId), mode === 'build' ? iteration.build : undefined);
+  if (model && floorMode(mode)) showFloorStudy(model, iteration, mode, exportOnly);
+  return model;
+}
+
 function paintMaterials(card) {
   if (!card.model) return;
+  if (floorMode()) { card.element.querySelector('.finish-caption').hidden = true; return; }
   const finish = state.mode === 'design' ? undefined : currentMaterialStudy(card.iteration);
   applyMaterialStudy(card.model, finish);
   const group = card.element.querySelector('.finish-caption');
@@ -627,13 +671,13 @@ function loadImportedModel(modelId) {
   if (loadedModels.has(modelId) || pendingModels.has(modelId) || invalidModels.has(modelId)) return;
   const record = state.models.find(({ id }) => id === modelId);
   if (!record) {
-    invalidModels.add(modelId);
+    invalidModels.set(modelId, 'The source model record is missing. Import the file again.');
     return;
   }
-  const request = getFile(modelId).then(async (file) => {
+  const request = Promise.resolve(readReference(modelId)).then(async (file) => {
     if (!file) throw new Error('Missing model file.');
     loadedModels.set(modelId, await parseModel(file, record.extension));
-  }).catch(() => { invalidModels.add(modelId); }).finally(() => {
+  }).catch((error) => { invalidModels.set(modelId, error.message || 'Model unavailable. Import the file again.'); }).finally(() => {
     pendingModels.delete(modelId);
     for (const iteration of concept().iterations) {
       if (iteration.modelId === modelId) queue(iteration, true);
@@ -658,15 +702,20 @@ function refreshModel(card) {
   const imported = loadedModels.get(iteration.modelId);
   const missing = iteration.preset === 'imported' && !imported;
   if (missing) loadImportedModel(iteration.modelId);
-  if (!missing) card.model = buildModel(iteration, imported, state.mode === 'build' ? iteration.build : undefined);
+  if (!missing) card.model = makeCardModel(iteration, state.mode);
   if (card.model) {
-    card.model.getObjectByName('Surrounding site').visible = iteration.siteContext !== false;
+    card.model.getObjectByName('Surrounding site').visible = !floorMode() && iteration.siteContext !== false;
     paintMaterials(card);
     if (peopleEnabled(iteration)) animatePeople();
   }
   card.element.querySelector('.drawings-button').disabled = !card.model;
+  for (const selector of ['.drawings-button', '.people-button', '.context-button']) {
+    card.element.querySelector(selector).hidden = floorMode();
+  }
+  card.element.querySelector('.view-label').lastChild.textContent = floorMode() ? ' 3D STUDY' : ' 3D MODEL';
   if (iteration === active() && state.mode === 'build') renderBuildReadout(card.model?.userData);
   if (iteration === active()) {
+    if (floorMode()) refreshFloorControls(iteration, card.model);
     drawSitePlan(card.model?.userData.sitePlan);
     renderFitStudy(card.model);
   }
@@ -674,7 +723,7 @@ function refreshModel(card) {
   card.element.querySelector('.dimensions').textContent = size ? `${Math.round(size.x)} × ${Math.round(size.z)} × ${Math.round(size.y)} m` : '—';
   for (const button of card.element.querySelectorAll('[data-export]')) button.disabled = !card.model;
   let message = '';
-  if (missing) message = invalidModels.has(iteration.modelId) ? 'Model unavailable. Import the file again.' : 'Loading model…';
+  if (missing) message = invalidModels.get(iteration.modelId) ?? 'Loading model…';
   else if (!viewer) message = '3D preview requires WebGL. Exports are still available.';
   setFallback(card, message);
   if (missing) viewer?.clear(card.canvas);
@@ -696,7 +745,7 @@ function queue(iteration, geometry = false, appearance = false) {
         entry.dirty = false;
       } else if (entry.appearanceDirty) paintMaterials(entry);
       entry.appearanceDirty = false;
-      const projection = viewer?.draw(entry.canvas, entry.model, entry.iteration.view, false, { people: true });
+      const projection = viewer?.draw(entry.canvas, entry.model, entry.iteration.view, false, { people: !floorMode() });
       const scale = entry.element.querySelector('.viewport-scale');
       if (projection) {
         const pixels = entry.canvas.clientWidth / entry.canvas.width / projection.unitsPerPixel;
@@ -713,7 +762,7 @@ function queue(iteration, geometry = false, appearance = false) {
 let peopleFrame;
 let previousPeopleFrame = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const peopleEnabled = (iteration) => iteration.peopleFlow ?? !reducedMotion.matches;
+const peopleEnabled = (iteration) => !floorMode() && (iteration.peopleFlow ?? !reducedMotion.matches);
 function animatePeople() {
   if (peopleFrame || document.hidden) return;
   peopleFrame = requestAnimationFrame((now) => {
@@ -931,8 +980,8 @@ async function exportIteration(card, button) {
   const format = button.dataset.export;
   const name = `${concept().name} - ${card.iteration.name}`;
   // Keep a separate model available if the user edits or switches studies while Rhino loads.
-  const model = buildModel(card.iteration, loadedModels.get(card.iteration.modelId), state.mode === 'build' ? card.iteration.build : undefined);
-  if (state.mode !== 'design') applyMaterialStudy(model, currentMaterialStudy(card.iteration));
+  const model = makeCardModel(card.iteration, state.mode, true);
+  if (state.mode !== 'design' && !floorMode()) applyMaterialStudy(model, currentMaterialStudy(card.iteration));
   model.name = name;
   button.disabled = true;
   button.closest('details').open = false;
@@ -987,7 +1036,7 @@ function renderStudy() {
   const count = concept().iterations.length;
   $('#study-count').textContent = `${count} ${count === 1 ? 'iteration' : 'iterations'}`;
   $('#add-iteration').disabled = count >= maxIterations;
-  $('#add-iteration').lastChild.textContent = state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
+  $('#add-iteration').lastChild.textContent = floorMode() ? ' Generate option' : state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
   $('#add-iteration').title = count >= maxIterations ? `Each building supports up to ${maxIterations} iterations` : 'Generate a variation of the active iteration';
   $('#compare-mode').setAttribute('aria-pressed', String(state.compare));
   $('#single-mode').setAttribute('aria-pressed', String(!state.compare));
@@ -1006,11 +1055,12 @@ function addIteration(source, generate) {
   const owner = concept();
   if (owner.iterations.length >= maxIterations) return;
   const iteration = {
-    ...source, id: id(), name: generate ? `Variation ${owner.iterations.length + 1}` : `${source.name.slice(0, 53)} copy`,
+    ...source, id: id(), name: generate ? `${floorMode() ? 'Floor option' : 'Variation'} ${owner.iterations.length + 1}` : `${source.name.slice(0, 53)} copy`,
     params: { ...source.params }, view: { ...source.view },
     routes: structuredClone(source.routes), connections: structuredClone(source.connections),
     courtyard: structuredClone(source.courtyard), climate: { ...source.climate }, research: { ...source.research },
     materialStudies: structuredClone(source.materialStudies), build: structuredClone(source.build), form: { ...source.form },
+    floorStudy: { ...floorDefaults(), ...source.floorStudy },
   };
   if (generate && state.mode === 'design') {
     for (const [key, , min, max] of specs(iteration)) {
@@ -1020,6 +1070,14 @@ function addIteration(source, generate) {
       if (value === iteration.params[key]) value = cap(iteration.params[key] - delta, min, max);
       iteration.params[key] = value;
     }
+  }
+  if (generate && floorMode()) {
+    const settings = iteration.floorStudy;
+    settings.variant = settings.variant % 1000 + 1;
+    const layouts = Object.keys(floorLayouts);
+    const cores = Object.keys(coreLayouts).filter((key) => key !== 'none');
+    settings.layout = layouts[(layouts.indexOf(settings.layout) + 1) % layouts.length];
+    if (settings.cores !== 'none') settings.cores = cores[(cores.indexOf(settings.cores) + 1) % cores.length];
   }
   owner.iterations.push(iteration);
   owner.active = iteration.id;
@@ -1072,8 +1130,8 @@ async function importFile(file, source) {
     setImportFeedback('Choose a PNG, JPG, WebP, GIF, GLB, OBJ or STL file.');
     return;
   }
-  if (file.size > maxReferenceBytes || !file.size) {
-    setImportFeedback('Choose a nonempty file up to 25 MB.');
+  if (file.size > referenceLimit(extension) || !file.size) {
+    setImportFeedback(`Choose a nonempty file up to ${referenceLimit(extension) / 1024 ** 2} MB.`);
     return;
   }
   importing = true;
@@ -1091,7 +1149,12 @@ async function importFile(file, source) {
     } else {
       parsed = await parseModel(file, extension);
     }
-    await saveFile(record.id, file);
+    try {
+      await saveFile(record.id, file);
+    } catch (error) {
+      if (sketch) throw error;
+      sessionModels.set(record.id, file);
+    }
     if (sketch) {
       owner.sketches.push(record);
       renderSketches();
@@ -1099,10 +1162,15 @@ async function importFile(file, source) {
     } else {
       state.models.push(record);
       loadedModels.set(record.id, parsed);
-      save();
+      openModelBuilding(record);
     }
-    $('#import-dialog').close();
-    notify(sketch ? 'Sketch added to this building.' : 'Model added. Choose New building → Other to use it.');
+    if (sketch || !sessionModels.has(record.id)) {
+      $('#import-dialog').close();
+      notify(sketch ? 'Sketch added to this building.' : 'Model opened as a new building.');
+    } else {
+      $('#import-dialog').close();
+      notify('Model opened for this session. Download the workspace to keep it.');
+    }
   } catch (error) {
     console.error(error);
     setImportFeedback(`Could not import this file. ${error.message || 'Check the format or browser storage.'}`);
@@ -1112,6 +1180,20 @@ async function importFile(file, source) {
     $('#studio-arena').disabled = false;
     input.value = '';
   }
+}
+
+function openModelBuilding(record) {
+  let building = state.concepts.find(({ modelId }) => modelId === record.id);
+  if (!building) {
+    const name = record.name.replace(/\.(obj|glb|stl)$/i, '').trim() || 'Imported model';
+    building = makeConcept('imported', name, record.id);
+    state.concepts.push(building);
+  }
+  state.conceptId = building.id;
+  settingsTab = 'form';
+  renderConcepts();
+  renderStudy();
+  save();
 }
 
 const workspaceDialog = $('#workspace-dialog');
@@ -1140,7 +1222,9 @@ async function importWorkspace(file) {
     concepts: [...state.concepts, ...workspace.concepts], models: [...state.models, ...workspace.models] };
   if (files.length) await saveFiles(files);
   try {
-    localStorage.setItem(workspaceKey, JSON.stringify(combined));
+    const durable = { ...combined, concepts: combined.concepts.filter(({ modelId }) => !sessionModels.has(modelId)),
+      models: combined.models.filter(({ id }) => !sessionModels.has(id)) };
+    localStorage.setItem(workspaceKey, JSON.stringify(durable));
   } catch {
     if (files.length) await removeFiles(files.map(([fileId]) => fileId));
     throw new Error('There is not enough browser storage to save the workspace.');
@@ -1163,10 +1247,10 @@ save();
 $('.workspace-mode').addEventListener('click', (event) => {
   const choice = event.target.closest('[data-workspace-mode]');
   if (!choice || state.mode === choice.dataset.workspaceMode) return;
-  const rebuild = state.mode === 'build' || choice.dataset.workspaceMode === 'build';
+  const rebuild = state.mode === 'build' || choice.dataset.workspaceMode === 'build' || floorMode() || floorMode(choice.dataset.workspaceMode);
   state.mode = choice.dataset.workspaceMode;
   renderModeSettings();
-  $('#add-iteration').lastChild.textContent = state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
+  $('#add-iteration').lastChild.textContent = floorMode() ? ' Generate option' : state.mode === 'design' ? ' Add iteration' : ' Copy iteration';
   for (const card of cards.values()) queue(card.iteration, rebuild, true);
   save();
 });
@@ -1193,7 +1277,7 @@ $('#link-views').onclick = () => {
   save();
 };
 $('#single-select').onchange = (event) => selectIteration(concept().iterations.find(({ id }) => id === event.target.value));
-$('#add-iteration').onclick = () => addIteration(active(), state.mode === 'design');
+$('#add-iteration').onclick = () => addIteration(active(), state.mode === 'design' || floorMode());
 $('#reset-parameters').onclick = () => {
   const iteration = active();
   Object.assign(iteration, buildingSettings(iteration.preset, iteration.site));
@@ -1247,7 +1331,7 @@ $('#open-workspace').onclick = () => {
   workspaceDialog.showModal();
 };
 $('#export-workspace').onclick = () => transferWorkspace('Packing workspace and references…', async () => {
-  const file = await makeWorkspaceFile(state, getFile);
+  const file = await makeWorkspaceFile(state, readReference);
   download(file, 'Fawn of Time Workspace', 'fawn');
   notify('Workspace file ready to share.');
 });
@@ -1266,9 +1350,10 @@ $('#open-import').onclick = () => {
 $('#studio-arena').onclick = async () => {
   if (importing || loadingStudioArena) return;
   const saved = state.models.find(({ source }) => source === studioArenaUrl);
-  if (saved && !invalidModels.has(saved.id)) {
+  if (saved && !invalidModels.has(saved.id) && await Promise.resolve().then(() => readReference(saved.id)).catch(() => null)) {
     $('#import-dialog').close();
-    notify('Studio III Arena is available under New building → Other.');
+    openModelBuilding(saved);
+    notify('Studio III Arena opened.');
     return;
   }
   loadingStudioArena = true;
