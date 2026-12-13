@@ -300,7 +300,8 @@ dialog.drawing-dialog { position: fixed; inset: 0; width: 100%; height: 100%; ma
 .critique-heading { margin-top: 14px; color: var(--accent); letter-spacing: 0; font-size: 12px; }
 #site-placement { margin: 12px 0; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
 
-.workspace-mode { flex-wrap: wrap; }
+.workspace-actions, .workspace-mode { max-width: 100%; }
+.workspace-mode { flex-wrap: wrap; min-width: 0; }
 #floor-inspector { display: block; }
 .floor-readout canvas { display: block; width: 100%; aspect-ratio: 60 / 41; border: 1px solid var(--line); border-radius: 6px; }
 .floor-readout ul { padding-left: 18px; font-size: 11px; overflow-wrap: anywhere; }
